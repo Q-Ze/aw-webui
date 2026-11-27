@@ -21,8 +21,15 @@ const mockClient = {
   query: jest.fn(),
 };
 const mockLoadBuckets = jest.fn();
+const mockLoadSnapshots = jest.fn();
+const mockRefreshSnapshots = jest.fn();
 let mockBuckets: { id: string }[] = [];
 jest.mock('~/util/awclient', () => ({ getClient: () => mockClient }));
+jest.mock('~/util/scheduleSnapshots', () => ({
+  ...jest.requireActual('~/util/scheduleSnapshots'),
+  loadScheduleSnapshots: () => mockLoadSnapshots(),
+  refreshScheduleSnapshot: () => mockRefreshSnapshots(),
+}));
 jest.mock('~/stores/server', () => ({ useServerStore: () => ({ info: { hostname: 'self' } }) }));
 jest.mock('~/stores/buckets', () => ({
   useBucketsStore: () => ({
@@ -39,6 +46,8 @@ beforeEach(() => {
   Object.values(mockClient).forEach(fn => fn.mockReset());
   mockBuckets = [];
   mockLoadBuckets.mockReset().mockResolvedValue(undefined);
+  mockLoadSnapshots.mockReset().mockResolvedValue([]);
+  mockRefreshSnapshots.mockReset().mockResolvedValue(undefined);
   mockClient.getBucketInfo.mockResolvedValue({ id: 'aw-webui-schedule_self' });
   mockClient.createBucket.mockResolvedValue(undefined);
   mockClient.query.mockResolvedValue([]);
@@ -376,4 +385,81 @@ it('cleans a future schedule on page load while retaining its local tombstone an
   ).resolves.toEqual([]);
   expect(mockClient.deleteEvent.mock.calls).toEqual([['aw-webui-schedule_self', 7]]);
   expect(mockClient.insertEvents).not.toHaveBeenCalled();
+});
+
+it('shows an old newly inserted snapshot entry and prioritizes local edits over replicas', async () => {
+  mockBuckets = [{ id: 'aw-webui-schedule_peer' }, { id: 'aw-webui-schedule_self' }];
+  const local = {
+    id: 7,
+    timestamp: '2026-11-18T09:00:00+08:00',
+    duration: 3600,
+    data: { title: '本机新版本', uid: 'same' },
+  };
+  mockClient.getEvents.mockImplementation(async id =>
+    id.endsWith('self') ? [local] : [{ ...local, data: { title: '旧副本', uid: 'same' } }]
+  );
+  mockLoadSnapshots.mockResolvedValue([
+    {
+      path: '/sync/peer.json',
+      mtime: 1,
+      records: [
+        {
+          id: 10,
+          timestamp: '2026-11-17T09:00:00+08:00',
+          duration: 3600,
+          data: { title: '补记羽毛球', uid: 'backdated' },
+          _bucket_id: '/sync/peer.json',
+          _snapshot_path: '/sync/peer.json',
+        },
+        { ...local, data: { title: '快照旧版本', uid: 'same' }, _bucket_id: '/sync/peer.json' },
+      ],
+    },
+  ]);
+  const entries = await fetchSchedule(moment('2026-11-16'), moment('2026-11-23'));
+  expect(entries.map(entry => entry.data.title)).toEqual(['补记羽毛球', '本机新版本']);
+  expect(mockRefreshSnapshots).toHaveBeenCalledTimes(1);
+});
+
+it('does not resurrect a stale in-range replica after the local edit moves it to another week', async () => {
+  mockBuckets = [{ id: 'aw-webui-schedule_self' }, { id: 'aw-webui-schedule_peer' }];
+  mockClient.getEvents.mockImplementation(async id => [
+    {
+      id: 7,
+      timestamp: id.endsWith('self') ? '2026-12-01T09:00:00+08:00' : '2026-11-18T09:00:00+08:00',
+      duration: 3600,
+      data: { title: '已改期', uid: 'moved' },
+    },
+  ]);
+  await expect(fetchSchedule(moment('2026-11-16'), moment('2026-11-23'))).resolves.toEqual([]);
+});
+
+it('keeps snapshot edits away from bucket APIs and deletes snapshots through a local tombstone', async () => {
+  const entry = {
+    timestamp: '2026-11-18T09:00:00Z',
+    duration: 3600,
+    data: { title: '远端', uid: 'snapshot-uid' },
+    _bucket_id: '/sync/peer.json',
+    _snapshot_path: '/sync/peer.json',
+  };
+  await expect(saveEntry(entry)).rejects.toThrow('创建它的设备');
+  expect(mockClient.replaceEvents).not.toHaveBeenCalled();
+  await deleteEntry(entry);
+  expect(mockClient.insertEvents).toHaveBeenCalledWith('aw-webui-schedule_self', [
+    expect.objectContaining({ data: { deleted: true, uid: 'snapshot-uid' } }),
+  ]);
+  expect(mockRefreshSnapshots).toHaveBeenCalledTimes(1);
+});
+
+it('only triggers snapshot publication after a successful mutation', async () => {
+  const entry = {
+    timestamp: '2026-11-18T09:00:00Z',
+    duration: 3600,
+    data: { title: 'meeting', uid: 'u' },
+  };
+  mockClient.insertEvents.mockRejectedValueOnce(new Error('offline'));
+  await expect(saveEntry(entry)).rejects.toThrow('offline');
+  expect(mockRefreshSnapshots).not.toHaveBeenCalled();
+  mockClient.insertEvents.mockResolvedValue(undefined);
+  await saveEntry(entry);
+  expect(mockRefreshSnapshots).toHaveBeenCalledTimes(1);
 });

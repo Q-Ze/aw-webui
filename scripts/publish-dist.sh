@@ -41,6 +41,10 @@ echo "==> syncing build output"
 rsync -a --delete --exclude '.git' "$ROOT/dist/" "$TMP/"
 # Carry the ops manual along so consumer machines get it with their clone.
 cp "$ROOT/AGENT-OPS.md" "$TMP/"
+# The snapshot/ICS helper is installed independently of the served static UI.
+mkdir -p "$TMP/scripts/schedule"
+cp "$ROOT/scripts/install-schedule-service.py" "$TMP/scripts/"
+cp "$ROOT/scripts/schedule/"{server.py,ical.py,README.md} "$TMP/scripts/schedule/"
 
 echo "==> committing (single commit, force-pushed)"
 (

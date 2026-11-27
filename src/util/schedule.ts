@@ -6,8 +6,8 @@
 // - Reading unions ALL schedule buckets discovered by id prefix (the synced
 //   variants carry "-synced-from-*" suffixes, exactly like window/afk buckets —
 //   hostname equality matching would silently drop the other machine's entries)
-// - Writes always target the local machine's bucket; aw-sync carries them to
-//   the other machine within one pull/push cycle (≤5 min)
+// - Local full snapshots (including tombstones) travel through Seafile;
+//   aw-sync replicas remain readable during the transition.
 //
 // Event shape: { timestamp: ISO (entry start), duration: seconds,
 //               data: { title, notes?, allDay? } }
@@ -20,6 +20,11 @@ import { useBucketsStore } from '~/stores/buckets';
 import { useServerStore } from '~/stores/server';
 import { buildMultideviceHostParams } from '~/util/multidevice';
 import { IEvent } from '~/util/interfaces';
+import {
+  loadScheduleSnapshots,
+  mergeScheduleSources,
+  refreshScheduleSnapshot,
+} from './scheduleSnapshots';
 
 import {
   SCHEDULE_PREFIX,
@@ -47,6 +52,8 @@ export interface ScheduleEntryData {
 export type ScheduleEntry = Omit<IEvent, 'data'> & {
   data: ScheduleEntryData;
   _bucket_id?: string;
+  _snapshot_path?: string;
+  _origin_bucket_id?: string;
 };
 
 async function localHostname(): Promise<string> {
@@ -146,17 +153,27 @@ export async function fetchSchedule(
   // A failed bucket read must surface as an error, not as "no schedules":
   // the page shows a load-error banner so the user can tell an empty calendar
   // apart from a broken one.
-  const lists = await Promise.all(
-    ids.map(async id => {
-      const evs = (await client.getEvents(id, params)) as unknown as ScheduleRecord[];
-      // Remember the origin bucket so edits/deletes target the right one.
-      evs.forEach(e => (e._bucket_id = id));
-      return evs;
-    })
+  const localId = await localScheduleBucketId();
+  const [lists, snapshots] = await Promise.all([
+    Promise.all(
+      ids.map(async id => {
+        const evs = (await client.getEvents(id, params)) as unknown as ScheduleRecord[];
+        // Remember the origin bucket so edits/deletes target the right one.
+        evs.forEach(e => (e._bucket_id = id));
+        return evs;
+      })
+    ),
+    loadScheduleSnapshots(),
+  ]);
+  const records = mergeScheduleSources(
+    _.flatten(lists.filter((_list, index) => isLocalScheduleBucket(ids[index], localId))),
+    snapshots,
+    _.flatten(lists.filter((_list, index) => !isLocalScheduleBucket(ids[index], localId)))
   );
-  const records = _.flatten(lists) as ScheduleRecord[];
   options.onDeletedUids?.(new Set(records.filter(isScheduleTombstone).map(scheduleRecordUid)));
-  const entries = visibleScheduleRecords(records).filter(e => {
+  // Select the authoritative version before filtering the displayed range:
+  // a stale replica must not reappear when an edit moves the local entry away.
+  const entries = dedupeScheduleEntries(records as ScheduleEntry[]).filter(e => {
     const timestamp = moment(e.timestamp).valueOf();
     return e.data.allDay || e.duration === 0
       ? timestamp >= start.valueOf() && timestamp < end.valueOf()
@@ -169,6 +186,7 @@ export async function fetchSchedule(
       options.onCleanupError?.(error);
     }
   }
+  void refreshScheduleSnapshot();
   return _.orderBy(dedupeScheduleEntries(entries), e => moment(e.timestamp).valueOf());
 }
 
@@ -278,6 +296,7 @@ export function newEntryUid(): string {
  * Cross-machine edits of the same entry should be made where it was created.
  */
 export async function saveEntry(entry: ScheduleEntry): Promise<void> {
+  if (entry._snapshot_path) throw new Error('此日程来自同步快照，请在创建它的设备上修改');
   const bucketOrigin = entry._bucket_id;
   if (entry.id !== undefined && !bucketOrigin) {
     // An id is only valid inside the bucket it came from; writing it to the
@@ -297,11 +316,12 @@ export async function saveEntry(entry: ScheduleEntry): Promise<void> {
   } else {
     await getClient().insertEvents(bucketId, [payload as any]);
   }
+  void refreshScheduleSnapshot();
 }
 
 /** Append a deletion to this machine's writable bucket, including remote entries. */
 export async function deleteEntry(entry: ScheduleEntry): Promise<void> {
-  if (entry.id === undefined) {
+  if (entry.id === undefined && !entry._snapshot_path) {
     throw new Error('cannot delete an entry without an id (not fetched from the server?)');
   }
   if (!entry._bucket_id) throw new Error('删除日程需要来源设备信息');
@@ -317,6 +337,7 @@ export async function deleteEntry(entry: ScheduleEntry): Promise<void> {
       data: { deleted: true, uid },
     } as any,
   ]);
+  void refreshScheduleSnapshot();
 }
 
 /**

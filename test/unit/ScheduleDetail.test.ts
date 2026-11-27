@@ -65,6 +65,24 @@ describe('ScheduleDetail', () => {
     expect(wrapper.text()).toContain('删除标记会同步');
   });
 
+  it('disables editing a snapshot while keeping the deletion action available', () => {
+    const wrapper = shallowMount(ScheduleDetail, {
+      localVue,
+      stubs: { icon: true },
+      propsData: {
+        entry: { ...makeEntry(), _snapshot_path: '/sync/peer.json' },
+        isRemote: true,
+      },
+    });
+    expect(wrapper.text()).toContain('创建它的设备上修改');
+    expect(wrapper.find('[data-testid="schedule-detail-edit"]').attributes('disabled')).toBe(
+      'true'
+    );
+    expect(
+      wrapper.find('[data-testid="schedule-detail-delete"]').attributes('disabled')
+    ).toBeUndefined();
+  });
+
   it('says 全天 for all-day entries and hides nothing when actual is absent', () => {
     const wrapper = shallowMount(ScheduleDetail, {
       localVue,

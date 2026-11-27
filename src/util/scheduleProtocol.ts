@@ -5,6 +5,8 @@ export interface ScheduleRecord {
   duration: number;
   data: { title?: string; uid?: string; deleted?: boolean; allDay?: boolean };
   _bucket_id?: string;
+  _snapshot_path?: string;
+  _origin_bucket_id?: string;
 }
 export const SCHEDULE_PREFIX = 'aw-webui-schedule_';
 

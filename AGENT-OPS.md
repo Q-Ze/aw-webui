@@ -51,6 +51,34 @@ git add -A && git commit -m "..." && git push fork feat/visualization-refresh
 5. lint 规则：禁 `_.chain`（babel-plugin-lodash 不支持，用嵌套函数组合）；禁 `!` 非空断言；prettier 风格。
 6. `npm install` 必须带 `npm_config_allow_git=all`（vue-d3-sunburst 是 git 依赖）。
 
+### 日程快照与只读日历订阅
+
+日程使用独立本机服务导出完整 JSON 快照，Seafile 同步
+`~/ActivityWatchSync/schedule/*.json`；苹果日历订阅服务生成的完整 ICS。
+日程的增改删仍在 AW 操作。日程快照通道只同步 JSON，**不得同步 SQLite 文件**。
+
+源码机和 dist 消费机都需要 Python 3.9+，在各自仓库目录执行：
+
+```sh
+python3 scripts/install-schedule-service.py --dry-run
+python3 scripts/install-schedule-service.py --install
+```
+
+安装脚本将服务代码放入独立用户目录，并安装
+`org.activitywatch.schedule-service` LaunchAgent；更新时保留已有配置。
+更新了服务源码后，两台机器都要重新运行安装命令；仅更新静态 dist 不会更新服务。
+服务安装和启动不需要额外启动或重启 aw-server。
+
+验证：`http://127.0.0.1:5601/api/status` 的 `ready` 为 true，
+`http://127.0.0.1:5601/schedule.ics` 返回完整 VCALENDAR。
+在 AW 日程页点「日历订阅」，或在苹果日历选择「文件 → 新建日历订阅」，
+输入本机 ICS 地址并设置自动刷新。两台 Mac 各自订阅自己的本机地址。
+
+服务日志：`~/Library/Logs/activitywatch/schedule-service/`。
+读取故障会保留上次成功的订阅内容，避免日历因临时故障误删日程；
+损坏快照在 AW 页面降级跳过，日志和浏览器 console 会记录原因。
+Windows 运行方式及配置详见 `scripts/schedule/README.md`。
+
 ---
 
 ## 机器 B（消费机）agent 职责
@@ -85,6 +113,8 @@ git -C ~/aw-webui-dist fetch
 git -C ~/aw-webui-dist reset --hard origin/dist
 git -C ~/aw-webui-dist log -1        # 提交消息含构建时间 + 源码短哈希，用于对账
 # 重启 ActivityWatch → 重跑上面的 diff 验证
+# 安装/更新日程服务（dist 分支已携带服务源码和安装脚本）
+python3 ~/aw-webui-dist/scripts/install-schedule-service.py --install
 ```
 
 ### 故障排查

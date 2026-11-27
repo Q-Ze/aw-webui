@@ -8,7 +8,8 @@ article.schedule-detail
   p.schedule-detail-notes(v-if='entry.data.notes') {{ entry.data.notes }}
   div.schedule-detail-warning(v-if='isRemote', data-testid='schedule-detail-remote-hint')
     icon(name='exclamation-triangle', scale='0.8')
-    span 来自其他设备，编辑不会同步回原设备；删除标记会同步
+    span(v-if='entry._snapshot_path') 来自其他设备的同步快照，请在创建它的设备上修改；删除标记会同步
+    span(v-else) 来自其他设备，编辑不会同步回原设备；删除标记会同步
   section.schedule-detail-activity(v-if='!entry.data.allDay')
     h5 时段内实际活跃
     p.schedule-detail-muted(v-if='actualLoading', role='status') 正在读取活跃记录…
@@ -25,7 +26,7 @@ article.schedule-detail
           span {{ app.app }}
           span {{ fmtDur(app.seconds) }}
   div.schedule-detail-actions
-    b-button(variant='outline-primary', @click='$emit("edit")', data-testid='schedule-detail-edit')
+    b-button(variant='outline-primary', :disabled='!!entry._snapshot_path', @click='$emit("edit")', data-testid='schedule-detail-edit')
       icon.mr-2(name='pen', scale='0.8')
       | 编辑日程
     b-button(variant='link', @click='$emit("delete")', data-testid='schedule-detail-delete')

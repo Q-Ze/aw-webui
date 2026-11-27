@@ -18,6 +18,7 @@ div.schedule-page
       b-button.schedule-add(variant='primary', @click='openAdd()', data-testid='schedule-add')
         icon.mr-1(name='plus', scale='0.8')
         | 添加日程
+      b-button.schedule-subscribe(variant='outline-secondary', @click='openSubscription()', data-testid='schedule-subscribe') 日历订阅
 
   b-alert(v-if='loadError', variant='danger', show)
     div.schedule-error
@@ -113,6 +114,21 @@ div.schedule-page
   b-modal(ref='deleteModal', title='删除日程', ok-title='删除', ok-variant='danger', cancel-title='取消', :ok-disabled='deleting', @ok.prevent='confirmDelete')
     p(v-if='pendingDelete') 确定删除「{{ pendingDelete.data.title }}」？删除标记将同步到其他设备。
     b-alert(v-if='deleteError', variant='danger', show) {{ deleteError }}
+
+  b-modal(ref='subscriptionModal', title='订阅 AW 日程', hide-footer)
+    p 在苹果日历中查看 AW 日程。新增、修改和删除请在 AW 中操作，日历会在刷新订阅后更新。
+    p(v-if='subscriptionLoading', role='status') 正在读取订阅地址…
+    b-alert(v-if='subscriptionError', variant='warning', show)
+      p {{ subscriptionError }}
+      b-button(size='sm', variant='outline-secondary', @click='loadSubscription()') 重试
+    template(v-if='subscriptionUrl')
+      b-form-group(label='订阅地址', label-for='schedule-subscription-url')
+        b-form-input#schedule-subscription-url(ref='subscriptionInput', :value='subscriptionUrl', readonly, @focus='$event.target.select()')
+      div.schedule-subscription-actions
+        b-button(variant='primary', :href='subscriptionWebcalUrl', data-testid='schedule-subscribe-open') 在日历中订阅
+        b-button(variant='outline-secondary', @click='copySubscription()', data-testid='schedule-subscribe-copy') {{ subscriptionCopied ? '已复制' : '复制地址' }}
+      p.mt-3 请在日历中设置自动刷新。此地址用于当前电脑，也可在其他支持日历订阅的软件中使用。
+      p(v-if='subscriptionCopyError', role='status') {{ subscriptionCopyError }}
 </template>
 
 <script lang="ts">
@@ -141,6 +157,7 @@ import {
 } from '~/util/schedule';
 import { IEvent } from '~/util/interfaces';
 import ScheduleDetail from './ScheduleDetail.vue';
+import { scheduleSubscriptionStatus } from '~/util/scheduleSnapshots';
 
 const validTime = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 const weekdayNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -187,9 +204,17 @@ export default {
       mediaQuery: null as MediaQueryList | null,
       disposed: false,
       schedulePoll: null as ReturnType<typeof setInterval> | null,
+      subscriptionLoading: false,
+      subscriptionError: null as string | null,
+      subscriptionUrl: '',
+      subscriptionCopied: false,
+      subscriptionCopyError: null as string | null,
     };
   },
   computed: {
+    subscriptionWebcalUrl(): string {
+      return this.subscriptionUrl.replace(/^https?:/, 'webcal:');
+    },
     weekStart(): moment.Moment {
       return this.fcDate.clone().startOf('isoWeek');
     },
@@ -480,10 +505,48 @@ export default {
     },
     remoteEntry(e: ScheduleEntry): boolean {
       return (
-        !!this.localBucketId &&
-        !!e._bucket_id &&
-        !isLocalScheduleBucket(e._bucket_id, this.localBucketId)
+        !!e._snapshot_path ||
+        (!!this.localBucketId &&
+          !!e._bucket_id &&
+          !isLocalScheduleBucket(e._bucket_id, this.localBucketId))
       );
+    },
+    openSubscription() {
+      this.$refs.subscriptionModal.show();
+      this.loadSubscription();
+    },
+    async loadSubscription() {
+      this.subscriptionLoading = true;
+      this.subscriptionError = null;
+      this.subscriptionUrl = '';
+      this.subscriptionCopied = false;
+      this.subscriptionCopyError = null;
+      try {
+        const subscriptionState = await scheduleSubscriptionStatus();
+        if (!subscriptionState.ready) throw new Error('日历订阅尚未准备好，请稍后重试');
+        if (!this.disposed) this.subscriptionUrl = subscriptionState.subscriptionUrl;
+      } catch {
+        if (!this.disposed)
+          this.subscriptionError = '日历订阅暂不可用，请确认本机日程同步服务已启动后重试。';
+      } finally {
+        if (!this.disposed) this.subscriptionLoading = false;
+      }
+    },
+    async copySubscription() {
+      this.subscriptionCopyError = null;
+      try {
+        if (navigator.clipboard?.writeText)
+          await navigator.clipboard.writeText(this.subscriptionUrl);
+        else {
+          const input = this.$refs.subscriptionInput.$el as HTMLInputElement;
+          input.focus();
+          input.select();
+          if (!document.execCommand('copy')) throw new Error('clipboard unavailable');
+        }
+        this.subscriptionCopied = true;
+      } catch {
+        this.subscriptionCopyError = '请选中订阅地址后手动复制。';
+      }
     },
     async refresh() {
       const jobs = [this.refreshSchedule()];
@@ -656,6 +719,7 @@ export default {
       this.$refs.editModal.show();
     },
     openEdit(entry: ScheduleEntry) {
+      if (entry._snapshot_path) return;
       this.editing = entry;
       this.editingDeleted = false;
       this.editingDate = moment(entry.timestamp).startOf('day');
@@ -830,6 +894,15 @@ export default {
     border-radius: 8px;
     font-size: 13px;
     margin-left: 6px;
+  }
+  .schedule-subscribe {
+    padding: 7px 10px;
+    border-radius: 8px;
+    font-size: 13px;
+  }
+  .schedule-subscription-actions {
+    display: flex;
+    gap: 8px;
   }
   .schedule-surface {
     background: var(--schedule-surface);
@@ -1140,6 +1213,7 @@ export default {
   }
   .schedule-page .schedule-actions {
     width: 100%;
+    flex-wrap: wrap;
     justify-content: space-between;
     gap: 4px;
   }

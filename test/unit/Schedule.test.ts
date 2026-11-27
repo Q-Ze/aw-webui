@@ -11,6 +11,11 @@ const mockFetchActual = jest.fn();
 const mockSave = jest.fn();
 const mockDelete = jest.fn();
 const mockLocalBucketId = jest.fn();
+const mockSubscriptionStatus = jest.fn();
+jest.mock('~/util/scheduleSnapshots', () => ({
+  ...jest.requireActual('~/util/scheduleSnapshots'),
+  scheduleSubscriptionStatus: () => mockSubscriptionStatus(),
+}));
 
 jest.mock('~/util/schedule', () => ({
   ...jest.requireActual('~/util/schedule'),
@@ -51,6 +56,10 @@ beforeEach(() => {
   mockSave.mockReset().mockResolvedValue(undefined);
   mockDelete.mockReset().mockResolvedValue(undefined);
   mockLocalBucketId.mockReset().mockResolvedValue(entry._bucket_id);
+  mockSubscriptionStatus.mockReset().mockResolvedValue({
+    ready: true,
+    subscriptionUrl: 'http://127.0.0.1:5601/schedule.ics',
+  });
 });
 afterEach(() => {
   wrappers.forEach(wrapper => wrapper.destroy());
@@ -67,6 +76,26 @@ async function mountSchedule() {
   await flush();
   return wrapper;
 }
+
+it('offers a read-only calendar subscription link from the schedule page', async () => {
+  const wrapper = await mountSchedule();
+  await wrapper.find('[data-testid="schedule-subscribe"]').trigger('click');
+  await flush();
+  expect(wrapper.vm.subscriptionUrl).toBe('http://127.0.0.1:5601/schedule.ics');
+  expect(wrapper.vm.subscriptionWebcalUrl).toBe('webcal://127.0.0.1:5601/schedule.ics');
+  expect(document.querySelector('#schedule-subscription-url')).not.toBeNull();
+  expect(document.body.textContent).toContain('新增、修改和删除请在 AW 中操作');
+});
+
+it('keeps the calendar usable when the subscription helper is unavailable', async () => {
+  mockSubscriptionStatus.mockRejectedValue(new Error('offline'));
+  const wrapper = await mountSchedule();
+  await wrapper.find('[data-testid="schedule-subscribe"]').trigger('click');
+  await flush();
+  expect(wrapper.vm.subscriptionError).toContain('暂不可用');
+  expect(wrapper.vm.subscriptionUrl).toBe('');
+  expect(wrapper.vm.entries).toHaveLength(1);
+});
 
 it('navigates the real week grid, title, and fetched range together', async () => {
   const wrapper = await mountSchedule();
