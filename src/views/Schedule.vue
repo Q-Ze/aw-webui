@@ -125,9 +125,9 @@ div.schedule-page
       b-form-group(label='订阅地址', label-for='schedule-subscription-url')
         b-form-input#schedule-subscription-url(ref='subscriptionInput', :value='subscriptionUrl', readonly, @focus='$event.target.select()')
       div.schedule-subscription-actions
-        b-button(variant='primary', :href='subscriptionWebcalUrl', data-testid='schedule-subscribe-open') 在日历中订阅
-        b-button(variant='outline-secondary', @click='copySubscription()', data-testid='schedule-subscribe-copy') {{ subscriptionCopied ? '已复制' : '复制地址' }}
-      p.mt-3 请在日历中设置自动刷新。此地址用于当前电脑，也可在其他支持日历订阅的软件中使用。
+        b-button(variant='primary', @click='copySubscription()', data-testid='schedule-subscribe-copy') {{ subscriptionCopied ? '已复制' : '复制订阅地址' }}
+      p.mt-3 在苹果日历中选择「文件 → 新建日历订阅」，粘贴上面的完整地址。请保留地址中的 http://。
+      p 位置选择「我的 Mac」，并设置自动刷新。此地址只用于当前电脑。
       p(v-if='subscriptionCopyError', role='status') {{ subscriptionCopyError }}
 </template>
 
@@ -212,9 +212,6 @@ export default {
     };
   },
   computed: {
-    subscriptionWebcalUrl(): string {
-      return this.subscriptionUrl.replace(/^https?:/, 'webcal:');
-    },
     weekStart(): moment.Moment {
       return this.fcDate.clone().startOf('isoWeek');
     },

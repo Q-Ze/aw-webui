@@ -33,6 +33,7 @@ export function scheduleServiceUrl(): string {
   if (!['http:', 'https:'].includes(url.protocol))
     throw new Error('日程服务地址必须使用 HTTP 或 HTTPS');
   if (!configured) url.port = '5601';
+  if (!configured && ['localhost', '[::1]'].includes(url.hostname)) url.hostname = '127.0.0.1';
   url.pathname = '';
   url.search = '';
   url.hash = '';

@@ -82,9 +82,11 @@ it('offers a read-only calendar subscription link from the schedule page', async
   await wrapper.find('[data-testid="schedule-subscribe"]').trigger('click');
   await flush();
   expect(wrapper.vm.subscriptionUrl).toBe('http://127.0.0.1:5601/schedule.ics');
-  expect(wrapper.vm.subscriptionWebcalUrl).toBe('webcal://127.0.0.1:5601/schedule.ics');
+  expect(document.querySelector('a[href^="webcal:"]')).toBeNull();
   expect(document.querySelector('#schedule-subscription-url')).not.toBeNull();
   expect(document.body.textContent).toContain('新增、修改和删除请在 AW 中操作');
+  expect(document.body.textContent).toContain('文件 → 新建日历订阅');
+  expect(document.body.textContent).toContain('保留地址中的 http://');
 });
 
 it('keeps the calendar usable when the subscription helper is unavailable', async () => {

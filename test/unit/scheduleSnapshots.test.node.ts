@@ -158,3 +158,8 @@ it('addresses the AW server host rather than an unrelated local machine', () => 
   mockClient.baseURL = 'http://air.local:5600';
   expect(scheduleServiceUrl()).toBe('http://air.local:5601');
 });
+
+it.each(['localhost', '[::1]'])('uses the IPv4 loopback helper for an AW page on %s', hostname => {
+  mockClient.baseURL = `http://${hostname}:5600`;
+  expect(scheduleServiceUrl()).toBe('http://127.0.0.1:5601');
+});

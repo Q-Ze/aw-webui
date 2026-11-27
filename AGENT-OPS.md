@@ -71,8 +71,9 @@ python3 scripts/install-schedule-service.py --install
 
 验证：`http://127.0.0.1:5601/api/status` 的 `ready` 为 true，
 `http://127.0.0.1:5601/schedule.ics` 返回完整 VCALENDAR。
-在 AW 日程页点「日历订阅」，或在苹果日历选择「文件 → 新建日历订阅」，
-输入本机 ICS 地址并设置自动刷新。两台 Mac 各自订阅自己的本机地址。
+在 AW 日程页点「日历订阅」并复制完整 HTTP 地址，在苹果日历选择「文件 → 新建日历订阅」，
+粘贴地址、选择「我的 Mac」并设置自动刷新。保留 `http://127.0.0.1`，不要转换为 `webcal://` 或 `https://`。
+本机 HTTP 可能触发日历的「不安全连接」确认，由用户确认来源后继续。两台 Mac 各自订阅自己的本机地址。
 
 服务日志：`~/Library/Logs/activitywatch/schedule-service/`。
 读取故障会保留上次成功的订阅内容，避免日历因临时故障误删日程；
