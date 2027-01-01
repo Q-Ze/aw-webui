@@ -21,6 +21,7 @@ const AISummaryView = () => import('./views/AISummaryView.vue');
 const Alerts = () => import('./views/Alerts.vue');
 const Search = () => import('./views/Search.vue');
 const Report = () => import('./views/Report.vue');
+const PeriodicReport = () => import('./views/PeriodicReport.vue');
 const AnnualReport = () => import('./views/AnnualReport.vue');
 const Schedule = () => import('./views/Schedule.vue');
 const TimespiralView = () => import('./views/TimespiralView.vue');
@@ -65,6 +66,7 @@ const router = new VueRouter({
     { path: '/trends', component: Trends, meta: { fullContainer: true } },
     { path: '/trends/:host', component: Trends, meta: { fullContainer: true } },
     { path: '/report', component: Report },
+    { path: '/reports/:kind(week|month)/:date?', component: PeriodicReport, props: true },
     { path: '/annual-report/:year?', component: AnnualReport, props: true },
     { path: '/schedule', component: Schedule },
     { path: '/query', component: QueryExplorer },

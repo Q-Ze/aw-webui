@@ -18,7 +18,11 @@ if (embedded) {
 function launch({ data, assets = {} }) {
   const $ = id => document.getElementById(id);
   const scenes = makePages(data, assets);
-  document.title = data.year + ' · ' + scenes[0].heading;
+  const periodic = data.kind === 'week' || data.kind === 'month';
+  const unit = data.kind === 'week' ? '周' : periodic ? '月' : '年';
+  const filename = periodic ? data.kind + '-' + data.dates[0] : String(data.year);
+  document.title = filename + ' · ' + scenes[0].heading;
+  document.querySelector('main').setAttribute('aria-label', unit + '报');
   const pages = scenes.map(scene => {
     const page = document.createElement('section');
     page.className = 'page';
@@ -77,13 +81,15 @@ function launch({ data, assets = {} }) {
     $('more').textContent = controls[index];
     $('more').classList.toggle(
       'special',
-      ['查看日历', '查看 24 小时', '逐月查看', '应用同比'].includes(controls[index])
+      ['查看日历', '逐日查看', '查看 24 小时', '逐月查看', '应用同比', '应用环比'].includes(
+        controls[index]
+      )
     );
     $('next').hidden = index === end;
     $('save').hidden = index !== end;
     $('collection').hidden = index !== end || !data.awards?.length;
     $('nexttext').textContent =
-      index === 0 ? '开启年报' : index === end - 1 ? '揭晓称号' : '下一页';
+      index === 0 ? '开启' + unit + '报' : index === end - 1 ? '揭晓称号' : '下一页';
     $('next').classList.toggle('start', index === 0);
     if (auto) plan();
   }
@@ -112,7 +118,9 @@ function launch({ data, assets = {} }) {
       if (index === end) show(0);
       if (!chosenMusic || soundOn) {
         try {
-          audio.currentTime = index * 8;
+          audio.currentTime = Number.isFinite(audio.duration)
+            ? (index * 8) % audio.duration
+            : index * 8;
         } catch (e) {}
         music(true);
       }
@@ -251,7 +259,7 @@ function launch({ data, assets = {} }) {
     if (award.state === 'earned') {
       const apply = element(
         'button',
-        award === featuredTitle(data) ? '查看当前海报' : '用作年度称号',
+        award === featuredTitle(data) ? '查看当前海报' : '用作' + unit + '报称号',
         'catalog-link'
       );
       apply.dataset.wear = award.id;
@@ -276,16 +284,16 @@ function launch({ data, assets = {} }) {
   }
 
   $('save').onclick = async () => {
-    dialog('我的年度海报', '正在绘制海报…');
+    dialog('我的' + unit + '报海报', '正在绘制海报…');
     try {
       const image = await still(end);
       const url = image.toDataURL('image/png');
       const img = document.createElement('img');
-      img.alt = '年度分享海报';
+      img.alt = unit + '报分享海报';
       img.src = url;
       pane.innerHTML =
         '<a download="ActivityWatch-' +
-        data.year +
+        filename +
         '.png" href="' +
         url +
         '">下载海报</a><small>手机上也可以长按图片保存</small>' +
@@ -299,6 +307,25 @@ function launch({ data, assets = {} }) {
     if (index === end) {
       go(0);
       audio.currentTime = 0;
+      return;
+    }
+    if (controls[index] === '逐日查看') {
+      dialog('逐日记录 · ' + unit + '报', '');
+      pane.append(element('small', '按周期中的第几天对齐，横线表示没有对应日期。'));
+      const head = element('div', '', 'yearpair');
+      head.append(element('b', '本' + unit), element('b', '上' + unit));
+      pane.appendChild(head);
+      for (let i = 0; i < Math.max(data.dates.length, data.priorDates.length); i++) {
+        const line = element('div', '', 'yearpair');
+        const item = (dates, values) =>
+          dates[i] ? dates[i].slice(5) + ' · ' + stamp(values[i]) : '—';
+        line.append(
+          element('span', item(data.dates, data.days)),
+          element('span', item(data.priorDates, data.priorDays))
+        );
+        pane.appendChild(line);
+      }
+      if (data.note) pane.appendChild(element('small', data.note));
       return;
     }
     if (['查看日历', '逐月查看'].includes(controls[index])) {
@@ -316,10 +343,12 @@ function launch({ data, assets = {} }) {
       rhythm();
       return;
     }
-    if (controls[index] === '应用同比') {
+    if (['应用同比', '应用环比'].includes(controls[index])) {
       dialog(
-        '常用应用 · ' + data.year + ' / ' + (data.year - 1),
-        '<small>按本期时长排序，未匹配到上年使用记录时不计算增幅。</small>'
+        periodic
+          ? '常用应用 · 本' + unit + ' / 上' + unit
+          : '常用应用 · ' + data.year + ' / ' + (data.year - 1),
+        '<small>按本期时长排序，未匹配到上期使用记录时不计算增幅。</small>'
       );
       data.apps.forEach(([name, s], i) => {
         const before = data.appBefore[i],
@@ -366,15 +395,26 @@ function launch({ data, assets = {} }) {
     const info = [
       '本期有记录的首末日期为 ' + first + ' 至 ' + last + '。',
       data.previous
-        ? '上年同期有记录的首末日期为 ' + data.previous.first + ' 至 ' + data.previous.last + '。'
+        ? '上期有记录的首末日期为 ' + data.previous.first + ' 至 ' + data.previous.last + '。'
         : data.note,
       '每天按本地时间 ' +
         data.startOfDay +
-        ' 换日。未结束的年度按相同截止时间同比。只有两期每个月都有活动记录才计算同比，记录中断仍可能影响结果。',
+        (periodic
+          ? ' 换日。完整周期按自然周或自然月对比，未结束的周期与上期比较至相同进度。记录中断可能影响结果。'
+          : ' 换日。未结束的年度按相同截止时间同比。只有两期每个月都有活动记录才计算同比，记录中断仍可能影响结果。'),
       '总时长来自 ActivityWatch 的电脑非离开时段，跨设备重叠去重。活跃日是记录到活跃时间的日期。无记录不代表没有使用电脑。极值仅比较有记录的日期、完整月份或小时段。',
       '时段按各小时累计时间统计。应用及分类取前台窗口和活跃时段的交集，按当前规则分类，合并常见跨平台应用别名。活跃时长不能说明产出或专注程度。',
       '报告在本机生成。离线文件含每日汇总、应用及分类名称，分享前请先检查。',
     ];
+    if (!data.complete && data.cutoff) {
+      const local = iso => new Date(iso).toLocaleString('zh-CN', { hour12: false });
+      info.unshift(
+        '本期截至 ' +
+          local(data.cutoff) +
+          (data.priorCutoff ? '，上期截至 ' + local(data.priorCutoff) : '') +
+          '。'
+      );
+    }
     dialog('数据与统计说明', '');
     for (const text of info) {
       const p = document.createElement('p');
@@ -483,7 +523,7 @@ function launch({ data, assets = {} }) {
       pad(hour) +
       ':00 — ' +
       pad(hour + 1) +
-      ':00</h3><div>全年累计　' +
+      ':00</h3><div>本期累计　' +
       stamp(s) +
       '</div><div>日均活跃　' +
       (s > 0 && s < 3 * active ? '不足 0.1' : (s / (60 * active)).toFixed(1)) +
@@ -602,7 +642,7 @@ function launch({ data, assets = {} }) {
   function downloads() {
     return (
       '<div class="downloads">' +
-      (embedded ? '' : '<button data-export>下载离线年报</button>') +
+      (embedded ? '' : '<button data-export>下载离线' + unit + '报</button>') +
       (videoType ? '<button data-film>录制配乐短片</button>' : '') +
       '</div><small>离线版包含每日时长和常用应用，分享前请先检查。</small>'
     );
@@ -625,7 +665,7 @@ function launch({ data, assets = {} }) {
     const a = document.createElement('a');
     const url = URL.createObjectURL(blob);
     a.href = url;
-    a.download = 'ActivityWatch-' + data.year + '.' + ext;
+    a.download = 'ActivityWatch-' + filename + '.' + ext;
     document.body.appendChild(a);
     a.click();
     a.remove();

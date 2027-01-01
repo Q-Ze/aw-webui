@@ -1,5 +1,6 @@
 <template lang="pug">
 div.annual-report
+  ReportTabs(kind="year")
   div.d-flex.align-items-center.flex-wrap.mb-4
     h4.mb-0 🎉 {{ yearNum }} 年度报告
     b-button.ml-3(size="sm", variant="outline-secondary", :disabled="loading", @click="load(true)")
@@ -587,6 +588,7 @@ div.annual-report
 
 <script lang="ts">
 import moment from 'moment';
+import ReportTabs from '~/components/ReportTabs.vue';
 import AnnualStory from '~/components/AnnualStory.vue';
 import { comparisonNote, reportExtremes } from '~/util/annualStory';
 import _ from 'lodash';
@@ -605,7 +607,7 @@ const AI_CACHE_PREFIX = 'aw-annual-report-ai-';
 
 export default {
   name: 'AnnualReport',
-  components: { AnnualStory },
+  components: { AnnualStory, ReportTabs },
   props: {
     year: { type: String, default: '' },
   },

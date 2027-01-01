@@ -1,13 +1,13 @@
 <template>
   <div class="story-launcher" style="--story-art: url('annual/porch.svg')">
     <div>
-      <span>{{ report.year }} · {{ report.complete ? '年终回顾' : '截至 ' + lastDate }}</span>
-      <h2>这一年，窗边见。</h2>
+      <span>{{ rangeLabel }}</span>
+      <h2>{{ unit === '月' ? '这个月' : '这' + unit }}，窗边见。</h2>
       <button type="button" :disabled="waiting" @click="open">
-        {{ waiting ? '正在整理上年同期…' : '打开插画年报 →' }}
+        {{ waiting ? '正在整理上年同期…' : '打开插画' + unit + '报 →' }}
       </button>
     </div>
-    <dialog ref="dialog" aria-label="插画年报" @close="visible = false">
+    <dialog ref="dialog" :aria-label="'插画' + unit + '报'" @close="visible = false">
       <button class="exit" type="button" aria-label="关闭年报" @click="$refs.dialog.close()">
         ×
       </button>
@@ -38,6 +38,16 @@ export default Vue.extend({
   },
   data: () => ({ visible: false }),
   computed: {
+    unit(): string {
+      return this.report.kind === 'week' ? '周' : this.report.kind === 'month' ? '月' : '年';
+    },
+    rangeLabel(): string {
+      if (this.report.kind)
+        return Object.keys(this.report.byDate).sort()[0] + ' — ' + this.lastDate;
+      return (
+        this.report.year + ' · ' + (this.report.complete ? '年终回顾' : '截至 ' + this.lastDate)
+      );
+    },
     lastDate(): string {
       return Object.keys(this.report.byDate).sort().pop() || '';
     },

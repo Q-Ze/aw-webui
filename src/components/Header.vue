@@ -79,7 +79,7 @@ mixin navTools(desktop)
       | {{ $t('nav.timespiral') }}
     b-dropdown-item(to="/annual-report")
       icon(name="award")
-      | 年度报告
+      | 周报 · 月报 · 年报
     b-dropdown-item(to="/query")
       icon(name="code")
       | {{ $t('nav.query') }}

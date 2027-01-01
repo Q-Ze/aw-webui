@@ -70,3 +70,63 @@ export function rankApps(apps: [string, number][]): [string, number][] {
   }
   return [...merged].sort((a, b) => b[1] - a[1]);
 }
+
+export type ShortKind = 'week' | 'month';
+
+// Anchor boundaries to the user's local clock. Period end is exclusive.
+// For an unfinished period, compare only through the same local day and time.
+export function shortPeriods(
+  kind: ShortKind,
+  date: string,
+  startOfDay: string,
+  startOfWeek: string,
+  now = moment()
+) {
+  const [h, m] = startOfDay.split(':').map(Number);
+  const at = (d: Moment) => d.clone().startOf('day').hour(h).minute(m);
+  const logicalToday = now.clone().startOf('day');
+  if (now.isBefore(at(now))) logicalToday.subtract(1, 'day');
+  const firstDay = startOfWeek === 'Saturday' ? 6 : startOfWeek === 'Sunday' ? 0 : 1;
+  const floor = (d: Moment) =>
+    kind === 'month'
+      ? d.clone().startOf('month')
+      : d.clone().subtract((d.day() + 7 - firstDay) % 7, 'days');
+  const present = floor(logicalToday);
+  const picked = date ? moment(date, 'YYYY-MM-DD', true) : present.clone().subtract(1, kind);
+  if (!picked.isValid() || picked.isAfter(logicalToday, 'day'))
+    throw new Error('请选择有效的日期，不能晚于今天。');
+  const anchor = floor(picked);
+  const start = at(anchor),
+    limit = at(anchor.clone().add(1, kind));
+  const priorStart = at(anchor.clone().subtract(1, kind));
+  const complete = !now.isBefore(limit);
+  const end = complete ? limit : now.clone();
+  const dayIndex = logicalToday.diff(anchor, 'days');
+  const priorDay = priorStart.clone().startOf('day').add(dayIndex, 'days');
+  // A 31st, for example, may not exist in the comparison month.
+  const matched = complete || priorDay.isBefore(anchor, 'day');
+  const priorEnd =
+    complete || !matched
+      ? start.clone()
+      : priorDay
+          .add(now.clone().startOf('day').diff(logicalToday, 'days'), 'days')
+          .hour(now.hour())
+          .minute(now.minute())
+          .second(now.second())
+          .millisecond(now.millisecond());
+  const range = (from: Moment, to: Moment): ReportPeriod => ({
+    start: from,
+    end: to,
+    year: from.year(),
+    startOfDay,
+    complete,
+  });
+  return {
+    current: range(start, end),
+    previous: matched ? range(priorStart, moment.min(priorEnd, start)) : null,
+    today: logicalToday.format('YYYY-MM-DD'),
+    here: anchor.format('YYYY-MM-DD'),
+    back: priorStart.format('YYYY-MM-DD'),
+    next: complete ? limit.format('YYYY-MM-DD') : '',
+  };
+}

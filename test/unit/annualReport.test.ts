@@ -1,5 +1,11 @@
+import { shortPeriods } from '~/util/annualPeriod';
 import moment from 'moment';
-import { getYearReport, getYearReportLite, computeStats } from '~/util/annualReport';
+import {
+  getYearReport,
+  getYearReportLite,
+  getShortReport,
+  computeStats,
+} from '~/util/annualReport';
 import { getClient } from '~/util/awclient';
 import { useSettingsStore } from '~/stores/settings';
 jest.mock('~/util/awclient', () => ({ getClient: jest.fn() }));
@@ -64,5 +70,25 @@ test('same-period query clips windows and daily totals and never caches a partia
     const periods = query.mock.calls.filter(c => c[2].name === name).flatMap(c => c[0]);
     expect(periods[periods.length - 1].split('/')[1]).toEqual(cutoff.toISOString());
   }
+  expect(localStorage.getItem('aw-annual-report')).toBeNull();
+});
+test('a short review queries only the requested period and preserves the annual cache', async () => {
+  const { current, previous } = shortPeriods(
+    'week',
+    '',
+    '04:30',
+    'Monday',
+    moment('2027-01-01T10:00')
+  );
+  const full = await getShortReport('week', current);
+  const prior = await getShortReport('week', previous, true);
+  expect(Object.keys(full.byDate)).toHaveLength(7);
+  expect(prior.lite).toBe(true);
+  expect(full.year).toBe(2026);
+  expect(full.apps).toEqual([['VS Code', 80]]);
+  expect(
+    query.mock.calls.filter(c => c[2].name === 'annualDailyQuery').map(c => c[0].length)
+  ).toEqual([7, 7]);
+  expect(query.mock.calls.filter(c => c[2].name === 'annualHourlyQuery')).toHaveLength(1);
   expect(localStorage.getItem('aw-annual-report')).toBeNull();
 });

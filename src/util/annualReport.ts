@@ -3,7 +3,14 @@
 import moment from 'moment';
 import _ from 'lodash';
 
-import { reportPeriod, reportDays, interval, rankApps, ReportPeriod } from './annualPeriod';
+import {
+  reportPeriod,
+  reportDays,
+  interval,
+  rankApps,
+  ReportPeriod,
+  ShortKind,
+} from './annualPeriod';
 import { getClient } from '~/util/awclient';
 import { useBucketsStore } from '~/stores/buckets';
 import { useSettingsStore } from '~/stores/settings';
@@ -35,10 +42,11 @@ export interface BootShutdown {
 
 export interface YearReport {
   v: 6;
+  kind?: ShortKind;
   startOfDay: string;
   end: string;
   complete: boolean;
-  /** Monthly categorized window time, without event titles. */
+  /** Category totals by month for a year, or one aggregate for a short range. */
   monthlyCategories: [string, number][][];
   /** lite = daily totals + top categories/apps only (skips the expensive
    *  monthly hourly batches); used for cross-year comparison. */
@@ -656,5 +664,47 @@ export function computeStats(report: YearReport): YearReportStats {
       peakHour: peakHour >= 0 ? peakHour : 12,
       dayparts,
     },
+  };
+}
+
+// Reuse the annual query path for weeks and months. These small bounded
+// ranges must never read or write entries in the year-keyed cache.
+export async function getShortReport(
+  kind: ShortKind,
+  range: ReportPeriod,
+  lite = false
+): Promise<YearReport> {
+  const byDate = await fetchYearDaily(range);
+  const active = Object.entries(byDate).filter(([, s]) => s > 0);
+  const topDay = _.maxBy(active, e => e[1]);
+  const windows = topDay
+    ? await fetchWindows(range)
+    : { apps: [], categories: [], monthlyCategories: [] };
+  const detail =
+    topDay && !lite
+      ? await fetchYearSamples(range)
+      : {
+          hourly: Array(24).fill(0),
+          weekdayHour: [],
+          boot: { firstBoot: null, lastShutdown: null, lateNightPct: 0, totalDays: 0 },
+        };
+  const busiest =
+    topDay && !lite
+      ? await fetchBusiestWhat(range, { day: topDay[0] })
+      : { day: null, week: null, month: null };
+  if (busiest.day) busiest.day.sec = topDay[1];
+  return {
+    v: REPORT_VERSION,
+    kind,
+    year: range.year,
+    startOfDay: range.startOfDay,
+    end: range.end.toISOString(),
+    complete: range.complete,
+    lite,
+    byDate,
+    ...windows,
+    ...detail,
+    busiest,
+    computedAt: Date.now(),
   };
 }

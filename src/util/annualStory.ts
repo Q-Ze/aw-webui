@@ -57,6 +57,12 @@ export function coverage(r: YearReport) {
 }
 
 export function comparisonNote(current: YearReport, previous: YearReport | null): string {
+  if (current.kind) {
+    if (!previous || current.kind !== previous.kind || !coverage(previous).days)
+      return '上个周期没有可比较的活跃记录。';
+    if (!coverage(current).days) return '本期没有活跃记录。';
+    return '';
+  }
   if (!previous || previous.year !== current.year - 1) return '暂无上年同期数据';
   const a = coverage(current),
     b = coverage(previous);
@@ -100,10 +106,11 @@ export function storyData(r: YearReport, previous: YearReport | null, error = ''
     ['Overleaf', series(/^Overleaf$/i)],
     ['PowerPoint', series(/^(Microsoft )?PowerPoint$/i)],
   ] as [string, number[]][];
-  const books = reading.every(([, values]) => values.some(v => v > 0)) ? reading : null;
+  const books = !r.kind && reading.every(([, values]) => values.some(v => v > 0)) ? reading : null;
 
   const [firstTool, secondTool] = tools;
   const showTools =
+    !r.kind &&
     r.complete &&
     secondTool &&
     firstTool.first !== secondTool.first &&
@@ -112,14 +119,21 @@ export function storyData(r: YearReport, previous: YearReport | null, error = ''
     ? books.map(([name, values]) => [name, values.reduce((a, b) => a + b, 0)])
     : r.categories.slice(0, 3);
   const prevApps = new Map(prior?.apps || []);
+  const priorDates = r.kind && prior ? Object.keys(prior.byDate).sort() : [];
+  const priorCoverage = prior ? coverage(prior) : null;
   return {
     year: r.year,
+    kind: r.kind || 'year',
+    cutoff: r.end,
+    priorCutoff: prior?.end,
+    priorDates,
+    priorDays: priorDates.map(k => prior.byDate[k]),
     awards: annualTitles(r, prior),
     startOfDay: r.startOfDay,
     complete: r.complete,
     dates,
     tools: showTools ? tools : [],
-    terminal: r.complete ? terminal : [],
+    terminal: !r.kind && r.complete ? terminal : [],
     books: !!books,
     days: dates.map(k => r.byDate[k]),
     hours: r.hourly,
@@ -130,10 +144,10 @@ export function storyData(r: YearReport, previous: YearReport | null, error = ''
     note,
     previous: prior
       ? {
-          days: coverage(prior).days,
+          days: priorCoverage.days,
           sec: Object.values(prior.byDate).reduce((a, b) => a + b, 0),
-          first: coverage(prior).first,
-          last: coverage(prior).last,
+          first: priorCoverage.first,
+          last: priorCoverage.last,
           months: Array.from({ length: 12 }, (_, m) =>
             Object.entries(prior.byDate).reduce(
               (sum, [k, v]) => (Number(k.slice(5, 7)) === m + 1 ? sum + v : sum),
@@ -142,11 +156,13 @@ export function storyData(r: YearReport, previous: YearReport | null, error = ''
           ),
         }
       : null,
-    categoryPeaks: displayCategories.map(([name], i) => {
-      const values = books
-        ? books[i][1]
-        : r.monthlyCategories.map(month => month.find(c => c[0] === name)?.[1] || 0);
-      return values.length ? values.indexOf(Math.max(...values)) + 1 : null;
-    }),
+    categoryPeaks: r.kind
+      ? []
+      : displayCategories.map(([name], i) => {
+          const values = books
+            ? books[i][1]
+            : r.monthlyCategories.map(month => month.find(c => c[0] === name)?.[1] || 0);
+          return values.length ? values.indexOf(Math.max(...values)) + 1 : null;
+        }),
   };
 }

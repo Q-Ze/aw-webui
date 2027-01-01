@@ -1,5 +1,5 @@
 import moment from 'moment';
-import { reportPeriod, reportDays, rankApps } from '~/util/annualPeriod';
+import { reportPeriod, reportDays, rankApps, shortPeriods } from '~/util/annualPeriod';
 import { comparisonNote, reportExtremes, storyData } from '~/util/annualStory';
 import type { YearReport } from '~/util/annualReport';
 import fs from 'fs';
@@ -117,3 +117,54 @@ test('cloud checks both inclusive thresholds, and gaps break a streak', () => {
   r.categories[0][1]--;
   expect(storyData(r, null).awards[0].state).toBe('locked');
 });
+
+test.each([
+  ['Monday', '2026-12-21'],
+  ['Sunday', '2026-12-20'],
+  ['Saturday', '2026-12-19'],
+])('week follows %s and respects a delayed day boundary', (setting, expected) => {
+  const r = shortPeriods('week', '', '04:00', setting, moment('2027-01-01T10:00'));
+  expect(r.here).toBe(expected);
+  expect(reportDays(r.current)).toHaveLength(7);
+  expect(r.previous.end.isSame(r.current.start)).toBe(true);
+  const q = shortPeriods('week', '2027-01-02', '04:30', 'Monday', moment('2027-01-04T02:59'));
+  expect(q.here).toBe('2026-12-28');
+  expect(q.next).toBe('');
+  expect(q.previous.end.format('YYYY-MM-DD HH:mm')).toBe('2026-12-28 02:59');
+});
+test('monthly comparison uses the right calendar lengths and never borrows days from March', () => {
+  const cal = (now: string, date = '') =>
+    shortPeriods('month', date, '04:00', 'Monday', moment(now));
+  const leap = cal('2024-04-02T11:11');
+  expect(reportDays(leap.current)).toHaveLength(31);
+  expect(reportDays(leap.previous)).toHaveLength(29);
+  expect(cal('2024-03-29T11:11', '2024-03-29').previous.end.format('YYYY-MM-DD HH:mm')).toBe(
+    '2024-02-29 11:11'
+  );
+  expect(cal('2025-03-30T11:11', '2025-03-30').previous).toBeNull();
+  expect(cal('2027-01-01T03:59').here).toBe('2026-11-01');
+  expect(cal('2027-01-01T04:00').here).toBe('2026-12-01');
+  expect(() => cal('2027-01-10', '2027-01-11')).toThrow();
+});
+test.each(['week', 'month'] as const)(
+  'the %s story uses period-specific content and titles',
+  kind => {
+    const r = make(2026, [3600, 0, 7200]);
+    r.kind = kind;
+    const prior = make(2026, [3600, 0, 3600]);
+    prior.kind = kind;
+    const data = storyData(r, prior);
+    const render = vm.runInNewContext(
+      ['medals', 'story']
+        .map(n => fs.readFileSync(path.resolve('static/annual/' + n + '.js'), 'utf8'))
+        .join('\n') + ';makePages'
+    );
+    const pages = render(data);
+    expect(data.awards).toHaveLength(15);
+    expect(pages[2].svg).toContain('+50.0%');
+    expect(pages[3].more).toBe('逐日查看');
+    expect(pages.map(s => s.svg).join('')).not.toMatch(/NaN|undefined|年度|同比|上年|全年/);
+    expect(pages.some(s => s.scene === 'city')).toBe(false);
+    expect(storyData(r, null).previous).toBeNull();
+  }
+);
