@@ -81,6 +81,7 @@ function launch({ data, assets = {} }) {
     );
     $('next').hidden = index === end;
     $('save').hidden = index !== end;
+    $('collection').hidden = index !== end || !data.awards?.length;
     $('nexttext').textContent =
       index === 0 ? '开启年报' : index === end - 1 ? '揭晓称号' : '下一页';
     $('next').classList.toggle('start', index === 0);
@@ -149,23 +150,131 @@ function launch({ data, assets = {} }) {
   $('menu').onclick = () =>
     dialog(
       '章节目录',
-      data.titles
-        .map(
-          (t, i) =>
-            '<button class="chap ' +
-            (i === index ? 'sel' : '') +
-            '" data-page="' +
-            i +
-            '"><span>' +
-            pad(i + 1) +
-            '</span>' +
-            t +
-            '</button>'
-        )
-        .join('') +
+      (data.awards?.length
+        ? '<button class="catalog-link" data-catalog>我的称号图鉴</button>'
+        : '') +
+        data.titles
+          .map(
+            (t, i) =>
+              '<button class="chap ' +
+              (i === index ? 'sel' : '') +
+              '" data-page="' +
+              i +
+              '"><span>' +
+              pad(i + 1) +
+              '</span>' +
+              t +
+              '</button>'
+          )
+          .join('') +
         '<button class="source" data-source>数据与统计说明</button>' +
         downloads()
     );
+  $('collection').onclick = () => catalog();
+  let filter = 'all';
+  function pin(award) {
+    // The drawing receives an internal key, never user content.
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 128 136');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.innerHTML = medalArt(award.id, award.tier);
+    return svg;
+  }
+
+  function element(tag, text, cls) {
+    const el = document.createElement(tag);
+    if (text) el.textContent = text;
+    if (cls) el.className = cls;
+    return el;
+  }
+  const status = a =>
+    a.state === 'earned' ? '已解锁' : a.state === 'unknown' ? '记录不足' : '未解锁';
+  function catalog() {
+    const awards = data.awards;
+    const earned = awards.filter(a => a.state === 'earned');
+    const current = featuredTitle(data);
+    dialog('称号图鉴 · ' + earned.length + ' / ' + awards.length, '');
+    pane.append(
+      element(
+        'small',
+        '点徽章查看解锁条件。星数代表预设难度，不代表人群排名。默认展示最高档中排在最前的已解锁称号。'
+      )
+    );
+    const filters = element('div', '', 'filters');
+    for (const [key, name] of [
+      ['all', '全部'],
+      ['earned', '已解锁'],
+      ['other', '其余'],
+    ]) {
+      const button = element('button', name);
+      button.dataset.filter = key;
+      button.setAttribute('aria-pressed', String(key === filter));
+      filters.append(button);
+    }
+    const list = element('div', '', 'shelf');
+    pane.append(filters, list);
+    for (const award of awards) {
+      const unlocked = award.state === 'earned';
+      if ((filter === 'earned' && !unlocked) || (filter === 'other' && unlocked)) continue;
+      const selected = award === current;
+      const button = element(
+        'button',
+        '',
+        'pin' + (selected ? ' selected' : '') + (unlocked ? '' : ' dim')
+      );
+      button.dataset.titleId = award.id;
+      button.append(
+        pin(award),
+        element('strong', award.name),
+        element('small', award.tier + ' · ' + (selected ? '展示中' : status(award)))
+      );
+      list.append(button);
+    }
+  }
+  function titleDetail(award) {
+    dialog('称号详情', '');
+    const hero = element('div', '', 'feature');
+    hero.append(
+      pin(award),
+      element('h3', award.name),
+      element('small', award.tier + ' · ' + status(award)),
+      element('p', award.line)
+    );
+    const proof = element('div', '', 'proof');
+    proof.append(
+      element('small', '解锁条件'),
+      element('p', award.condition),
+      element('small', '本期记录'),
+      element('b', award.evidence)
+    );
+    pane.append(hero, proof);
+    if (award.state === 'earned') {
+      const apply = element(
+        'button',
+        award === featuredTitle(data) ? '查看当前海报' : '用作年度称号',
+        'catalog-link'
+      );
+      apply.dataset.wear = award.id;
+      pane.append(apply);
+    } else if (award.state === 'unknown') {
+      pane.append(element('small', '当前缺少判定所需的时段、分类或同期记录。'));
+    }
+    const back = element('button', '返回图鉴', 'return');
+    back.dataset.catalog = award.id;
+    pane.append(back);
+    back.focus({ preventScroll: true });
+  }
+  function wear(award) {
+    if (award?.state !== 'earned') return;
+    data.preferredAward = award.id;
+    const result = makePages(data, assets);
+    scenes[end] = result[result.length - 1];
+    pages[end].innerHTML = scenes[end].svg;
+    pop.close();
+    go(end);
+    $('collection').focus({ preventScroll: true });
+  }
+
   $('save').onclick = async () => {
     dialog('我的年度海报', '正在绘制海报…');
     try {
@@ -387,6 +496,23 @@ function launch({ data, assets = {} }) {
     const z = e.target.closest('button');
     if (!z) return;
     const d = z.dataset;
+    if ('catalog' in d || 'filter' in d) {
+      if (d.filter) filter = d.filter;
+      if (d.catalog === '') filter = 'all';
+      catalog();
+      if (d.catalog) pane.querySelector('[data-title-id="' + d.catalog + '"]')?.focus();
+      else pane.querySelector('[data-filter="' + filter + '"]')?.focus({ preventScroll: true });
+      return;
+    }
+    if ('titleId' in d) {
+      const award = data.awards.find(a => a.id === d.titleId);
+      if (award) titleDetail(award);
+      return;
+    }
+    if ('wear' in d) {
+      wear(data.awards.find(a => a.id === d.wear));
+      return;
+    }
     if ('export' in d) {
       exportFile(z);
       return;
@@ -516,11 +642,13 @@ function launch({ data, assets = {} }) {
         })
       );
       const html = await (await resource('player.html')).text();
+      const medals = await (await resource('medals.js')).text();
       const script = await (await resource('story.js')).text();
       const player = await (await resource('player.js')).text();
       const soundtrack = await inline('music.mp3');
       const json = JSON.stringify({ data, assets: images }).replace(/</g, '\\u003c');
       const doc = html
+        .replace('<script src="medals.js"></script>', () => '<script>' + medals + '</script>')
         .replace('src="music.mp3"', () => 'src="' + soundtrack + '"')
         .replace(
           '<script src="story.js"></script>',

@@ -1,3 +1,4 @@
+import { annualTitles } from './annualTitles';
 import type { YearReport } from './annualReport';
 export function reportExtremes(r: YearReport) {
   const days = Object.keys(r.byDate).sort();
@@ -113,6 +114,7 @@ export function storyData(r: YearReport, previous: YearReport | null, error = ''
   const prevApps = new Map(prior?.apps || []);
   return {
     year: r.year,
+    awards: annualTitles(r, prior),
     startOfDay: r.startOfDay,
     complete: r.complete,
     dates,

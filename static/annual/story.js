@@ -1,6 +1,11 @@
 // Self-contained renderer shared by the Web UI and downloaded reports.
 // The input only contains aggregates. Text must stay text even for an app
 // or category whose name contains XML markup.
+function featuredTitle(data) {
+  const earned = (data.awards || []).filter(a => a.state === 'earned');
+  return earned.find(a => a.id === data.preferredAward) || earned[0];
+}
+
 function makePages(data, assets = {}) {
   const { year, days, dates, hours, apps, categories, previous } = data;
   const sum = a => a.reduce((s, v) => s + v, 0);
@@ -33,9 +38,7 @@ function makePages(data, assets = {}) {
       : '晚上';
   const hourWord = '〇一二三四五六七八九十'.split('').concat(['十一', '十二'])[peakHour % 12 || 12];
   const timeName = part + hourWord + '点';
-  const badge =
-    (peakHour < 5 ? '深夜' : peakHour < 12 ? '晨光' : peakHour < 18 ? '午后' : '星光') +
-    (/code|idea|vim|studio|terminal|终端/i.test(apps[0]?.[0] || '') ? '创作家' : '探索家');
+  const badge = featuredTitle(data);
   const months = Array(12).fill(0);
   days.forEach((s, i) => (months[Number(dates[i].slice(5, 7)) - 1] += s));
   const finished = months.slice();
@@ -531,9 +534,29 @@ function makePages(data, assets = {}) {
     });
   page('sunset', '我的年度称号', '', cream, '再看一次', () => {
     label(34, 85, '我的 ' + year + ' 年度称号', 17, cream, 750);
-    label(29, 165, badge, 53, cream, 950, 344);
-    body += '<path d="M34 180 Q126 168 265 180 Q120 176 34 185Z" fill="' + gold + '"/>';
-    lines(224, ['这一年，' + timeName + '的你最活跃。', '愿明年此刻，也有空看看窗外。'], cream, 18);
+    if (badge) {
+      const count = data.awards.filter(a => a.state === 'earned').length;
+      rect(293, 63, 121, 29, '#241e46', 14);
+      label(
+        353,
+        83,
+        badge.tier + '  ·  ' + count + ' / ' + data.awards.length,
+        14,
+        gold,
+        750,
+        108,
+        'middle'
+      );
+      label(29, 165, badge.name, 53, cream, 950, 376);
+      body += '<path d="M34 180 Q126 168 265 180 Q120 176 34 185Z" fill="' + gold + '"/>';
+      label(34, 222, badge.evidence, 18, cream, 700, 371);
+      label(34, 255, badge.line, 18, cream, 500, 374);
+      body +=
+        '<g transform="translate(219 316) scale(1.53)">' + medalArt(badge.id, badge.tier) + '</g>';
+    } else {
+      label(30, 165, '窗边的这一年', 51, cream, 900);
+      lines(224, ['愿明年此刻，也有空看看窗外。']);
+    }
     [
       [34, active + ' 天', '活跃天数', 94],
       [142, number(total / 3600) + ' h', '累计活跃约', 119],

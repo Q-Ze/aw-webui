@@ -61,7 +61,10 @@ test('extremes ignore gaps and incomplete months, comparison suppresses missing 
   expect(storyData(make(2024, [60]), make(2023, [0])).previous).toBeNull();
 });
 test('reader renders a data-driven story and safely escapes names', () => {
-  const renderer = fs.readFileSync(path.resolve('static/annual/story.js'), 'utf8');
+  const renderer =
+    fs.readFileSync(path.resolve('static/annual/medals.js'), 'utf8') +
+    '\n' +
+    fs.readFileSync(path.resolve('static/annual/story.js'), 'utf8');
   const render = vm.runInNewContext(renderer + '; makePages');
   const r = make(2024, [3600, 0, 1800]);
   r.apps = [['<script>alert()</script>', 60]];
@@ -73,4 +76,44 @@ test('reader renders a data-driven story and safely escapes names', () => {
   expect(pages.map(p => p.svg).join('')).not.toContain('<script>');
   expect(pages.map(p => p.svg).join('')).not.toMatch(/NaN|Infinity|undefined/);
   expect(render(storyData(make(2024, [1]), null)).map(p => p.scene)).not.toContain('terminal');
+});
+
+test('each title has a distinct pin, an explanation and a safe locked state', () => {
+  const data = storyData(make(2024, [120]), null);
+  const { awards } = data;
+  expect(awards).toHaveLength(32);
+  expect(new Set(awards.map(a => a.id)).size).toBe(32);
+  expect(new Set(awards.map(a => a.name)).size).toBe(32);
+  const pin = vm.runInNewContext(
+    fs.readFileSync(path.resolve('static/annual/medals.js'), 'utf8') + ';medalArt'
+  );
+  expect(new Set(awards.map(a => pin(a.id, a.tier))).size).toBe(32);
+  expect(awards.every(a => a.condition && a.evidence && a.line)).toBe(true);
+  expect(awards.find(a => a.id === 'rocket').state).toBe('unknown');
+  expect(awards.find(a => a.id === 'cloud').state).toBe('unknown');
+  expect(awards.find(a => a.id === 'maker2').state).toBe('earned');
+  const select = vm.runInNewContext(
+    fs.readFileSync(path.resolve('static/annual/story.js'), 'utf8') + ';featuredTitle'
+  );
+  expect(select({ ...data, preferredAward: 'cloud' }).id).toBe('maker2');
+  expect(select({ ...data, preferredAward: 'seed' }).id).toBe('seed');
+  const sparse = make(2024, [1]);
+  sparse.hourly.fill(0);
+  sparse.apps = [];
+  expect(
+    storyData(sparse, null)
+      .awards.filter(a => a.state === 'earned')
+      .map(a => a.id)
+  ).toEqual(['seed']);
+});
+test('cloud checks both inclusive thresholds, and gaps break a streak', () => {
+  const values = Array(60).fill(10 * 3600);
+  const r = make(2024, values);
+  r.categories = [['editor > SSH', 500 * 3600]];
+  expect(storyData(r, null).awards[0]).toMatchObject({ id: 'cloud', state: 'earned' });
+  r.byDate['2024-01-31'] = 0;
+  expect(storyData(r, null).awards[0].state).toBe('locked');
+  r.byDate['2024-01-31'] = 36000;
+  r.categories[0][1]--;
+  expect(storyData(r, null).awards[0].state).toBe('locked');
 });

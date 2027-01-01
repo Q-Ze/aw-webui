@@ -89,6 +89,29 @@ dialog[open]{animation:rise .26s ease-out}
 #pane .downloads button:disabled{opacity:.7}
 #pane .yearpair{font-size:14px;display:flex;gap:10px;justify-content:space-between;padding:10px 0;border-bottom:1px solid #fff2;overflow-wrap:anywhere}
 #pane .yearpair span:last-child{flex-shrink:0;text-align:right}
+#foot #collection{background:#3b4c69;font-size:3.4cqw;white-space:nowrap}
+#foot #collection:not([hidden]) ~ #save{padding:0 3.3cqw;white-space:nowrap}
+#pane .catalog-link{background:var(--gold);display:block;width:100%;color:var(--night);margin-bottom:10px}
+#pane .catalog-link:hover{background:var(--paper)}
+#pane .shelf{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:12px}
+#pane .pin{font-size:13px;line-height:1.45;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:4px;padding:9px 1px;background:#ffffff09;border:1px solid #fff1;color:#fef4dc}
+#pane .pin.selected{border-color:var(--gold);background:#ffdb7814}
+#pane .pin svg{width:85%;max-width:93px;display:block}
+#pane .pin.dim svg{opacity:.6;filter:saturate(.48)}
+#pane .pin strong{font-size:clamp(11px,3.3vw,14px);overflow-wrap:anywhere}
+#pane .pin small{font-size:11px;line-height:1.4;font-weight:500}
+#pane .pin:not(.dim) small{color:var(--gold)}
+#pane .feature{text-align:center;padding-bottom:10px}
+#pane .feature svg{display:block;width:42%;max-width:165px;margin:auto}
+#pane .feature h3{font-size:25px;line-height:1.2;margin:10px auto 5px}
+#pane .feature p{font-size:14px;margin:10px 0}
+#pane .proof{background:#fff1;border-radius:14px;padding:13px;margin:10px 0 15px}
+#pane .proof p{margin:0 0 8px}
+#pane .filters{display:flex;gap:6px;margin:12px 0}
+#pane .filters button{flex:1;background:#fff1;border-radius:24px;font-size:13px;min-height:36px}
+#pane .filters button[aria-pressed=true]{background:var(--paper);color:var(--night)}
+#pane .return{margin:0 auto;width:100%;color:#bed8f3}
+@media(max-width:360px){#pane .shelf{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -109,6 +132,7 @@ dialog[open]{animation:rise .26s ease-out}
 <button id="back" aria-label="上一页" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
 <button id="more" hidden></button>
 <button id="next" class="start"><span id="nexttext">开启年报</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+<button id="collection" hidden>称号图鉴</button>
 <button id="save" hidden>保存海报</button></nav>
 <div id="toast" role="status" hidden></div>
 </div>
@@ -118,6 +142,7 @@ dialog[open]{animation:rise .26s ease-out}
 <div id="panelHead"><h2 id="headline"></h2><button id="close" aria-label="关闭">×</button></div>
 <div id="pane"></div></dialog>
 <audio id="sound" preload="none" loop src="music.mp3"></audio>
+<script src="medals.js"></script>
 <script src="story.js"></script>
 <script src="player.js"></script>
 </body></html>
