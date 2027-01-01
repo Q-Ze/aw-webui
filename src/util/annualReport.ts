@@ -1,13 +1,9 @@
-// Annual report data layer: one per-day not-afk totals query for the year
-// (same shape as the calendar heatmap query, proven against the
-// single-threaded server) plus one category-totals query. Results are cached
-// per year in localStorage — past years permanently, the current year with a
-// TTL so revisits are instant.
-
+// Annual reports share the same local day boundary and comparison cut-off
+// across daily activity, hourly profiles and foreground window aggregates.
 import moment from 'moment';
 import _ from 'lodash';
 
-import queries from '~/queries';
+import { reportPeriod, reportDays, interval, rankApps, ReportPeriod } from './annualPeriod';
 import { getClient } from '~/util/awclient';
 import { useBucketsStore } from '~/stores/buckets';
 import { useSettingsStore } from '~/stores/settings';
@@ -28,17 +24,22 @@ export interface BusiestPeriod {
 }
 
 export interface BootShutdown {
-  /** earliest 4am-day start, real clock hour + minute */
+  /** earliest report day start, real clock hour + minute */
   firstBoot: { date: string; hour: number; minute: number } | null;
-  /** latest 4am-day end; real clock hour + minute; pastMidnight = after 00:00 */
+  /** latest report day end; real clock hour + minute; pastMidnight = after 00:00 */
   lastShutdown: { date: string; hour: number; minute: number; pastMidnight: boolean } | null;
-  /** share of active days (4am-day) that ran past real midnight */
+  /** share of active days (report day) that ran past real midnight */
   lateNightPct: number;
   totalDays: number;
 }
 
 export interface YearReport {
-  v: 5;
+  v: 6;
+  startOfDay: string;
+  end: string;
+  complete: boolean;
+  /** Monthly categorized window time, without event titles. */
+  monthlyCategories: [string, number][][];
   /** lite = daily totals + top categories/apps only (skips the expensive
    *  monthly hourly batches); used for cross-year comparison. */
   lite?: boolean;
@@ -49,9 +50,9 @@ export interface YearReport {
   categories: [string, number][];
   /** top [app name, seconds] for the year */
   apps: [string, number][];
-  /** seconds of activity per hour-of-day, from sampled weeks (index 0-23) */
+  /** seconds of activity per hour-of-day, all days (index 0-23) */
   hourly: number[];
-  /** weekday(Mon-first 0-6) × real hour(0-23) active seconds, sampled weeks */
+  /** weekday(Mon-first 0-6) × real hour(0-23) active seconds, all days */
   weekdayHour: number[][];
   busiest: { day: BusiestPeriod | null; week: BusiestPeriod | null; month: BusiestPeriod | null };
   boot: BootShutdown;
@@ -76,7 +77,7 @@ export interface YearReportStats {
   };
 }
 
-const REPORT_VERSION = 5 as const;
+const REPORT_VERSION = 6 as const;
 const LS_KEY = 'aw-annual-report';
 const CURRENT_YEAR_TTL_MS = 6 * 3600 * 1000;
 
@@ -91,7 +92,13 @@ function readCache(): Record<string, YearReport> {
 export function getCachedYearReport(year: number): YearReport | null {
   const entry = readCache()[String(year)];
   if (!entry || (entry as any).v !== REPORT_VERSION) return null;
-  if (year === moment().year() && Date.now() - entry.computedAt > CURRENT_YEAR_TTL_MS) {
+  if (entry.startOfDay !== useSettingsStore().startOfDay) return null;
+  if (
+    !entry.complete &&
+    (reportPeriod(year, entry.startOfDay).complete ||
+      moment(entry.end).format('YYYY-MM-DD') !== moment().format('YYYY-MM-DD') ||
+      Date.now() - entry.computedAt > CURRENT_YEAR_TTL_MS)
+  ) {
     return null;
   }
   return entry;
@@ -99,15 +106,15 @@ export function getCachedYearReport(year: number): YearReport | null {
 
 function afkBucketsForQuery(): string[] {
   // Find ALL afk bucket IDs directly — hostname-based lookup misses buckets
-  // where the new aw-sync sets a sanitized hostname (e.g. `qbzdemacbook-air_local`
-  // instead of `QBZdeMacBook-Air.local`).
+  // where the new aw-sync sets a sanitized hostname (e.g. `workstation_local`
+  // instead of `Workstation.local`).
   const bucketsStore = useBucketsStore();
   return (bucketsStore.buckets || [])
     .filter(b => b.id.startsWith('aw-watcher-afk_') && !b.id.includes('fakedata'))
     .map(b => b.id);
 }
 
-async function fetchYearDaily(year: number): Promise<Record<string, number>> {
+async function fetchYearDaily(range: ReportPeriod): Promise<Record<string, number>> {
   const bucketsStore = useBucketsStore();
   await bucketsStore.ensureLoaded();
   const settingsStore = useSettingsStore();
@@ -125,29 +132,16 @@ async function fetchYearDaily(year: number): Promise<Record<string, number>> {
     q.push(`afk_${i} = filter_keyvals(afk_${i}, "status", ["not-afk"]);`);
   });
   q.push('events = [];');
-  afk.forEach((_, i) => {
+  afk.forEach((_entry, i) => {
     q.push(`events = union_no_overlap(events, afk_${i});`);
   });
   q.push('duration = sum_durations(events);');
   q.push('RETURN = {"duration": duration};');
 
-  const now = moment();
-  const isCurrentYear = year === now.year();
-  // Current year: stop at today; past years: full 12 months.
-  const start = moment({ year, month: 0, date: 1 });
-  const end = isCurrentYear
-    ? now.clone().startOf('day')
-    : moment({ year: year + 1, month: 0, date: 1 }).subtract(1, 'day');
-
-  const periods: string[] = [];
-  const dayKeys: string[] = [];
-  for (let d = start.clone(); d.isSameOrBefore(end); d.add(1, 'day')) {
-    const dayStart = d.format('YYYY-MM-DDT00:00:00+00:00');
-    const nextDay = d.clone().add(1, 'day').format('YYYY-MM-DDT00:00:00+00:00');
-    periods.push(`${dayStart}/${nextDay}`);
-    dayKeys.push(d.format('YYYY-MM-DD'));
-  }
-
+  const days = reportDays(range);
+  if (!days.length) return {};
+  const periods = days.map(d => interval(d.start, d.end));
+  const dayKeys = days.map(d => d.key);
   const data = await getClient().query(periods, q, { name: 'annualDailyQuery' });
   const byDate: Record<string, number> = {};
   _.each(periods, (_p, i) => {
@@ -158,109 +152,34 @@ async function fetchYearDaily(year: number): Promise<Record<string, number>> {
   return byDate;
 }
 
-async function fetchYearCategories(year: number): Promise<[string, number][]> {
-  const bucketsStore = useBucketsStore();
-  const categoryStore = useCategoryStore();
-  const settingsStore = useSettingsStore();
-  // Buckets + categories both need explicit loading before building the
-  // query, otherwise hosts/rules are empty and everything returns [].
-  await bucketsStore.ensureLoaded();
-  await settingsStore.ensureLoaded();
-  categoryStore.load();
-  const { host_params, hosts_with_buckets } = buildMultideviceHostParams(
-    bucketsStore.hosts.filter(h => h && !h.startsWith('fakedata')),
-    h => bucketsStore.bucketsWindow(h),
-    h => bucketsStore.bucketsAFK(h)
+// Get app and category totals together. Monthly periods avoid building a
+// single unbounded year of raw windows in the query engine.
+async function fetchWindows(range: ReportPeriod) {
+  const { start, end } = range;
+  const periods: string[] = [];
+  for (let m = start.clone(); m.isBefore(end); m.add(1, 'month')) {
+    periods.push(interval(m, moment.min(end, m.clone().add(1, 'month'))));
+  }
+  const rows = await windowTotals(periods);
+  const monthlyCategories = rows.map(row =>
+    row.cats.map(({ name, sec }) => [name, sec] as [string, number])
   );
-  if (hosts_with_buckets.length === 0) return [];
-
-  const q = queries.categoryQuery({
-    hosts: hosts_with_buckets,
-    filter_afk: true,
-    categories: categoryStore.classes_for_query,
-    filter_categories: null,
-    host_params,
-    always_active_pattern: '',
-  } as any);
-
-  const now = moment();
-  const start = moment({ year, month: 0, date: 1 });
-  const end = year === now.year() ? now : moment({ year: year + 1, month: 0, date: 1 });
-  const tp = `${start.utc().format('YYYY-MM-DD[T]HH:mm:ssZ')}/${end
-    .utc()
-    .format('YYYY-MM-DD[T]HH:mm:ssZ')}`;
-
-  const data = await getClient().query([tp], q, { name: 'annualCategoryQuery' });
-  const r = data && data[0];
-  const catEvents = (r && (r.cat_events || (r[0] && r[0].cat_events))) || [];
-  return _.take(
-    _.orderBy(
-      (catEvents as any[])
-        .filter(e => e.data && e.data['$category'])
-        .map(
-          e => [(e.data['$category'] as string[]).join(' > '), e.duration || 0] as [string, number]
-        ),
-      ([, v]) => -v
-    ),
-    8
-  );
-}
-
-async function fetchYearApps(year: number): Promise<[string, number][]> {
-  const bucketsStore = useBucketsStore();
-  await bucketsStore.ensureLoaded();
-  const { host_params, hosts_with_buckets } = buildMultideviceHostParams(
-    bucketsStore.hosts.filter(h => h && !h.startsWith('fakedata')),
-    h => bucketsStore.bucketsWindow(h),
-    h => bucketsStore.bucketsAFK(h)
-  );
-  if (hosts_with_buckets.length === 0) return [];
-
-  const q: string[] = [];
-  hosts_with_buckets.forEach(host => {
-    const p = host_params[host];
-    if (!('bid_window' in p)) return;
-    const suffix = host.replace(/[^a-zA-Z0-9_]/g, '');
-    q.push(`events_${suffix} = flood(query_bucket("${p.bid_window}"));`);
-    q.push(`not_afk_${suffix} = flood(query_bucket("${p.bid_afk}"));`);
-    q.push(`not_afk_${suffix} = filter_keyvals(not_afk_${suffix}, "status", ["not-afk"]);`);
-    q.push(`events_${suffix} = filter_period_intersect(events_${suffix}, not_afk_${suffix});`);
-  });
-  q.push('events = [];');
-  hosts_with_buckets.forEach(host => {
-    const suffix = host.replace(/[^a-zA-Z0-9_]/g, '');
-    q.push(`events = union_no_overlap(events, events_${suffix});`);
-  });
-  q.push('app_events = sort_by_duration(merge_events_by_keys(events, ["app"]));');
-  q.push('app_events = limit_events(app_events, 10);');
-  q.push('RETURN = {"app_events": app_events};');
-
-  const now = moment();
-  const start = moment({ year, month: 0, date: 1 });
-  const end = year === now.year() ? now : moment({ year: year + 1, month: 0, date: 1 });
-  const tp = `${start.utc().format('YYYY-MM-DD[T]HH:mm:ssZ')}/${end
-    .utc()
-    .format('YYYY-MM-DD[T]HH:mm:ssZ')}`;
-  const data = await getClient().query([tp], q, { name: 'annualAppQuery' });
-  const r = data && data[0];
-  const appEvents = (r && (r.app_events || (r[0] && r[0].app_events))) || [];
-  return _.take(
-    _.orderBy(
-      (appEvents as any[])
-        .filter(e => e.data && e.data.app)
-        .map(e => [e.data.app as string, e.duration || 0] as [string, number]),
-      ([, v]) => -v
-    ),
-    5
-  );
+  const categories = new Map<string, number>();
+  for (const [name, sec] of monthlyCategories.flat())
+    categories.set(name, (categories.get(name) || 0) + sec);
+  return {
+    categories: [...categories].sort((a, b) => b[1] - a[1]),
+    apps: rankApps(rows.flatMap(row => row.apps.map(a => [a.name, a.sec] as [string, number]))),
+    monthlyCategories,
+  };
 }
 
 /** Full-year hour detail: hour-of-day profile, weekday×hour grid, and per
- *  4am-day first/last active hours (boot/shutdown + late-night share).
+ *  report day first/last active hours (boot/shutdown + late-night share).
  *  Queried in sequential half-month batches (≈360 hour-periods each, the
  *  proven heatmap size) so no single request can exceed the client timeout. */
 async function fetchYearSamples(
-  year: number,
+  range: ReportPeriod,
   onProgress?: (done: number, total: number) => void
 ): Promise<{
   hourly: number[];
@@ -288,36 +207,19 @@ async function fetchYearSamples(
     q.push(`afk_${i} = filter_keyvals(afk_${i}, "status", ["not-afk"]);`);
   });
   q.push('events = [];');
-  afk.forEach((_, i) => {
+  afk.forEach((_entry, i) => {
     q.push(`events = union_no_overlap(events, afk_${i});`);
   });
   q.push('duration = sum_durations(events);');
   q.push('RETURN = {"duration": duration};');
 
-  const now = moment();
-  const yearEnd =
-    year === now.year()
-      ? now.clone().startOf('day')
-      : moment({ year: year + 1, month: 0, date: 1 }).subtract(1, 'day');
-
-  // Exact full-year hour data, queried in sequential monthly batches so the
-  // single-threaded server is never hit with all 8760 periods at once.
-  const yearStart = moment({ year, month: 0, date: 1 });
+  const days = reportDays(range);
   const hourly = new Array(24).fill(0);
   const weekdayHour = _.range(7).map(() => new Array(24).fill(0));
-  // 4am-day bookkeeping: shifted hour sh = (h - 4 + 24) % 24; a real-hour h<4
-  // belongs to the PREVIOUS calendar date's 4am-day.
   const dayFirst: Record<string, number> = {};
   const dayLast: Record<string, number> = {};
-  const THRESH = 60; // an hour counts as active past 60s
-
-  // Half-month chunks (~360 hour-periods): same size as the proven-fast
-  // calendar-heatmap query, so no single request can blow the axios timeout
-  // the way full-month (744-period) batches occasionally did.
   const CHUNK_DAYS = 15;
-  const totalDays = yearEnd.diff(yearStart, 'days') + 1;
-  const totalChunks = Math.max(1, Math.ceil(totalDays / CHUNK_DAYS));
-  let chunkIdx = 0;
+  const totalChunks = Math.ceil(days.length / CHUNK_DAYS);
 
   const queryChunkWithRetry = async (periods: string[]): Promise<any> => {
     for (let attempt = 0; ; attempt++) {
@@ -330,39 +232,28 @@ async function fetchYearSamples(
     }
   };
 
-  for (
-    let chunkStart = yearStart.clone();
-    chunkStart.isSameOrBefore(yearEnd, 'day');
-    chunkStart.add(CHUNK_DAYS, 'days')
-  ) {
-    const chunkEnd = moment.min(chunkStart.clone().add(CHUNK_DAYS - 1, 'days'), yearEnd);
+  for (let i = 0; i < days.length; i += CHUNK_DAYS) {
     const periods: string[] = [];
-    const meta: { date: string; hour: number; weekday: number }[] = [];
-    for (let d = chunkStart.clone(); d.isSameOrBefore(chunkEnd); d.add(1, 'day')) {
-      for (let h = 0; h < 24; h++) {
-        const s = d.clone().add(h, 'hours');
-        const e = s.clone().add(1, 'hour');
-        periods.push(
-          `${s.utc().format('YYYY-MM-DD[T]HH:mm:ssZ')}/${e.utc().format('YYYY-MM-DD[T]HH:mm:ssZ')}`
-        );
-        meta.push({ date: d.format('YYYY-MM-DD'), hour: h, weekday: (d.day() + 6) % 7 });
+    const meta: { key: string; start: moment.Moment; end: moment.Moment }[] = [];
+    for (const day of days.slice(i, i + CHUNK_DAYS)) {
+      for (let start = day.start; start.isBefore(day.end); ) {
+        const end = moment.min(start.clone().startOf('hour').add(1, 'hour'), day.end);
+        periods.push(interval(start, end));
+        meta.push({ key: day.key, start, end });
+        start = end;
       }
     }
-    if (periods.length === 0) continue;
-    chunkIdx += 1;
-    onProgress?.(chunkIdx, totalChunks);
+    onProgress?.(i / CHUNK_DAYS + 1, totalChunks);
     const data = await queryChunkWithRetry(periods);
-    _.each(periods, (_p, i) => {
-      const res = data && data[i];
-      const dur = ((res && (res.duration ?? (res[0] && res[0].duration) ?? 0)) || 0) as number;
-      const { date, hour: h, weekday } = meta[i];
-      hourly[h] += dur;
-      weekdayHour[weekday][h] += dur;
-      if (dur >= THRESH) {
-        const sh = (h - 4 + 24) % 24;
-        const dayKey = h < 4 ? moment(date).subtract(1, 'day').format('YYYY-MM-DD') : date;
-        if (dayFirst[dayKey] === undefined || sh < dayFirst[dayKey]) dayFirst[dayKey] = sh;
-        if (dayLast[dayKey] === undefined || sh > dayLast[dayKey]) dayLast[dayKey] = sh;
+    meta.forEach(({ key, start, end }, j) => {
+      const row = data[j];
+      const sec = Number(row?.duration ?? row?.[0]?.duration ?? 0);
+      const h = start.hour();
+      hourly[h] += sec;
+      weekdayHour[(start.day() + 6) % 7][h] += sec;
+      if (sec >= 60) {
+        if (dayFirst[key] === undefined) dayFirst[key] = start.valueOf();
+        dayLast[key] = end.valueOf();
       }
     });
   }
@@ -380,64 +271,44 @@ async function fetchYearSamples(
     };
   }
 
-  let firstBoot: BootShutdown['firstBoot'] = null;
-  let lastShutdown: BootShutdown['lastShutdown'] = null;
-  let late = 0;
-  for (const k of dayKeys) {
-    const f = dayFirst[k];
-    const l = dayLast[k];
-    if (firstBoot === null || f < dayFirst[firstBoot.date]) {
-      firstBoot = { date: k, hour: (f + 4) % 24, minute: 0 };
+  const relative = (date: string, ms: number) =>
+    moment(ms).diff(moment(date + ' ' + range.startOfDay, 'YYYY-MM-DD HH:mm'), 'minutes');
+  const first = _.minBy(dayKeys, date => relative(date, dayFirst[date]));
+  const last = _.maxBy(dayKeys, date => relative(date, dayLast[date]));
+  const late = dayKeys.filter(date =>
+    moment(dayLast[date] - 1).isAfter(moment(date), 'day')
+  ).length;
+  const refine = async (date: string, firstBlock: boolean) => {
+    const edge = moment(firstBlock ? dayFirst[date] : dayLast[date] - 1);
+    const day = days.find(d => d.key === date);
+    const start = moment.max(day.start, edge.clone().startOf('hour'));
+    const end = moment.min(day.end, edge.clone().startOf('hour').add(1, 'hour'));
+    const periods: string[] = [];
+    for (let t = start.clone(); t.isBefore(end); t.add(5, 'minutes')) {
+      periods.push(interval(t, moment.min(t.clone().add(5, 'minutes'), end)));
     }
-    if (lastShutdown === null || l > dayLast[lastShutdown.date]) {
-      lastShutdown = { date: k, hour: (l + 4) % 24, minute: 0, pastMidnight: l >= 20 };
-    }
-    if (l >= 20) late += 1; // activity past real midnight
-  }
-
-  // Drill the two record-setting hours down to 5-minute blocks for a
-  // human-looking time instead of a bare clock hour.
-  const drillMinute = async (
-    dayKey: string,
-    realHour: number,
-    dir: 'first' | 'last'
-  ): Promise<number> => {
-    // Real timestamp base: hour < 4 belongs to the next calendar day of the
-    // 4am-day key.
-    const base = moment(dayKey)
-      .add(realHour < 4 ? 1 : 0, 'days')
-      .add(realHour, 'hours');
-    const periods = _.range(12).map(i => {
-      const s = base.clone().add(i * 5, 'minutes');
-      const e = s.clone().add(5, 'minutes');
-      return `${s.utc().format('YYYY-MM-DD[T]HH:mm:ssZ')}/${e
-        .utc()
-        .format('YYYY-MM-DD[T]HH:mm:ssZ')}`;
-    });
+    let time = firstBlock ? start : end;
     try {
-      const data = await getClient().query(periods, q, { name: 'annualMinuteQuery' });
-      const durs = periods.map(
-        (_p, i) =>
-          ((data && data[i] && (data[i].duration ?? (data[i][0] && data[i][0].duration))) ||
-            0) as number
-      );
-      const active = durs.map((d, i) => (d >= 15 ? i : -1)).filter(i => i >= 0);
-      if (active.length === 0) return 0;
-      const idx = dir === 'first' ? active[0] : active[active.length - 1];
-      return idx * 5;
+      const rows = await getClient().query(periods, q, { name: 'annualMinuteQuery' });
+      const active = periods
+        .map((_entry, i) => i)
+        .filter(i => (rows[i]?.duration ?? rows[i]?.[0]?.duration ?? 0) > 0);
+      if (active.length) {
+        const idx = firstBlock ? active[0] : active[active.length - 1] + 1;
+        time = moment.min(end, start.clone().add(idx * 5, 'minutes'));
+      }
     } catch {
-      return 0;
+      // Retain the hour estimate if the optional drill-down failed.
     }
+    return {
+      date,
+      hour: time.hour(),
+      minute: time.minute(),
+      pastMidnight: time.isAfter(moment(date), 'day'),
+    };
   };
-
-  if (firstBoot) {
-    firstBoot.minute = await drillMinute(firstBoot.date, firstBoot.hour, 'first');
-  }
-  if (lastShutdown) {
-    lastShutdown.minute = await drillMinute(lastShutdown.date, lastShutdown.hour, 'last');
-    // 收工时刻 = 最后一个活跃块的结束
-    lastShutdown.minute = Math.min(lastShutdown.minute + 5, 59);
-  }
+  const firstBoot = await refine(first, true);
+  const lastShutdown = await refine(last, false);
 
   const boot: BootShutdown = {
     firstBoot,
@@ -448,12 +319,8 @@ async function fetchYearSamples(
   return { hourly, weekdayHour, boot };
 }
 
-/** What was done during the busiest day / week / month: one canonical query
- *  with three periods, returning categorized + app-merged events for each. */
-async function fetchBusiestWhat(
-  year: number,
-  targets: { day?: string; weekStart?: string; month?: number }
-): Promise<YearReport['busiest']> {
+async function windowTotals(periods: string[]): Promise<{ cats: NameSec[]; apps: NameSec[] }[]> {
+  if (!periods.length) return [];
   const bucketsStore = useBucketsStore();
   const categoryStore = useCategoryStore();
   const settingsStore = useSettingsStore();
@@ -466,95 +333,104 @@ async function fetchBusiestWhat(
     h => bucketsStore.bucketsAFK(h)
   );
   if (hosts_with_buckets.length === 0) {
-    return { day: null, week: null, month: null };
+    return [];
   }
 
-  const cats = JSON.stringify(categoryStore.classes_for_query).replace(/\\\\/g, '\\');
+  const rules = JSON.stringify(categoryStore.classes_for_query).replace(/\\\\/g, '\\');
   const q: string[] = [];
-  hosts_with_buckets.forEach(host => {
+  hosts_with_buckets.forEach((host, i) => {
     const p = host_params[host];
     if (!('bid_window' in p)) return;
-    const suffix = host.replace(/[^a-zA-Z0-9_]/g, '');
+    const suffix = String(i);
     q.push(`events_${suffix} = flood(query_bucket("${p.bid_window}"));`);
     q.push(`not_afk_${suffix} = flood(query_bucket("${p.bid_afk}"));`);
     q.push(`not_afk_${suffix} = filter_keyvals(not_afk_${suffix}, "status", ["not-afk"]);`);
     q.push(`events_${suffix} = filter_period_intersect(events_${suffix}, not_afk_${suffix});`);
   });
   q.push('events = [];');
-  hosts_with_buckets.forEach(host => {
-    const suffix = host.replace(/[^a-zA-Z0-9_]/g, '');
+  hosts_with_buckets.forEach((host, i) => {
+    const suffix = String(i);
     q.push(`events = union_no_overlap(events, events_${suffix});`);
   });
-  q.push(`events = categorize(events, ${cats});`);
+  q.push(`events = categorize(events, ${rules});`);
   q.push('cat_events = sort_by_duration(merge_events_by_keys(events, ["$category"]));');
   q.push('app_events = sort_by_duration(merge_events_by_keys(events, ["app"]));');
   q.push('RETURN = {"cat_events": cat_events, "app_events": app_events};');
 
-  const iso = (a: moment.Moment, b: moment.Moment) =>
-    `${a.utc().format('YYYY-MM-DD[T]HH:mm:ssZ')}/${b.utc().format('YYYY-MM-DD[T]HH:mm:ssZ')}`;
-  const periods: string[] = [];
-  const kinds: ('day' | 'week' | 'month')[] = [];
-  if (targets.day) {
-    const d = moment(targets.day);
-    periods.push(iso(d, d.clone().add(1, 'day')));
-    kinds.push('day');
+  const data: any[] = [];
+  for (let i = 0; i < periods.length; i += 2) {
+    const batch = await getClient().query(periods.slice(i, i + 2), q, {
+      name: 'annualWindowQuery',
+    });
+    data.push(...batch);
   }
-  if (targets.weekStart) {
-    const w = moment(targets.weekStart);
-    periods.push(iso(w, w.clone().add(7, 'days')));
-    kinds.push('week');
-  }
-  if (targets.month !== undefined) {
-    const m = moment({ year, month: targets.month, date: 1 });
-    periods.push(iso(m, m.clone().add(1, 'month')));
-    kinds.push('month');
-  }
-  if (periods.length === 0) return { day: null, week: null, month: null };
-
-  const data = await getClient().query(periods, q, { name: 'annualBusiestQuery' });
   const parse = (i: number): { cats: NameSec[]; apps: NameSec[] } => {
     const r = data && data[i];
     const catEvents = (r && (r.cat_events || (r[0] && r[0].cat_events))) || [];
     const appEvents = (r && (r.app_events || (r[0] && r[0].app_events))) || [];
-    const cats = _.take(
-      _.orderBy(
-        (catEvents as any[])
-          .filter(e => e.data && e.data['$category'])
-          .map(e => ({
-            name: (e.data['$category'] as string[]).join(' > '),
-            sec: e.duration || 0,
-          })),
-        c => -c.sec
-      ),
-      3
+    const cats = _.orderBy(
+      (catEvents as any[])
+        .filter(e => e.data && e.data['$category'])
+        .map(e => ({
+          name: (e.data['$category'] as string[]).join(' > '),
+          sec: e.duration || 0,
+        })),
+      c => -c.sec
     );
-    const apps = _.take(
-      _.orderBy(
-        (appEvents as any[])
-          .filter(e => e.data && e.data.app)
-          .map(e => ({ name: e.data.app as string, sec: e.duration || 0 })),
-        a => -a.sec
-      ),
-      3
+    const apps = _.orderBy(
+      (appEvents as any[])
+        .filter(e => e.data && e.data.app)
+        .map(e => ({ name: e.data.app as string, sec: e.duration || 0 })),
+      a => -a.sec
     );
     return { cats, apps };
   };
 
+  return data.map((_entry, i) => parse(i));
+}
+
+async function fetchBusiestWhat(
+  range: ReportPeriod,
+  targets: { day?: string; weekStart?: string; month?: number }
+) {
   const out: YearReport['busiest'] = { day: null, week: null, month: null };
-  _.each(kinds, (kind, i) => {
-    const { cats, apps } = parse(i);
-    if (kind === 'day' && targets.day) {
-      out.day = { key: targets.day, sec: 0, cats, apps };
-    } else if (kind === 'week' && targets.weekStart) {
-      out.week = { key: targets.weekStart, sec: 0, cats, apps };
-    } else if (kind === 'month' && targets.month !== undefined) {
-      out.month = {
-        key: moment({ year, month: targets.month }).format('YYYY年M月'),
-        sec: 0,
-        cats,
-        apps,
-      };
-    }
+  const items: { kind: keyof YearReport['busiest']; key: string; period: string }[] = [];
+  function add(
+    kind: keyof YearReport['busiest'],
+    key: string,
+    start: moment.Moment,
+    end: moment.Moment
+  ) {
+    items.push({
+      kind,
+      key,
+      period: interval(moment.max(start, range.start), moment.min(end, range.end)),
+    });
+  }
+  const at = (day: string) => moment(day + ' ' + range.startOfDay, 'YYYY-MM-DD HH:mm');
+  if (targets.day) {
+    const d = at(targets.day);
+    add('day', targets.day, d, d.clone().add(1, 'day'));
+  }
+  if (targets.weekStart) {
+    const w = at(targets.weekStart);
+    add('week', targets.weekStart, w, w.clone().add(7, 'days'));
+  }
+  if (targets.month !== undefined) {
+    const m = range.start.clone().add(targets.month, 'months');
+    add('month', m.format('YYYY年M月'), m, m.clone().add(1, 'month'));
+  }
+  const rows = await windowTotals(items.map(item => item.period));
+  rows.forEach(({ cats, apps }, i) => {
+    const { kind, key } = items[i];
+    out[kind] = {
+      key,
+      sec: 0,
+      cats: cats.slice(0, 3),
+      apps: rankApps(apps.map(a => [a.name, a.sec]))
+        .slice(0, 3)
+        .map(([name, sec]) => ({ name, sec })),
+    };
   });
   return out;
 }
@@ -564,19 +440,17 @@ export async function getYearReport(
   force = false,
   onProgress?: (done: number, total: number) => void
 ): Promise<YearReport> {
-  if (!force) {
-    const cached = getCachedYearReport(year);
-    if (cached) return cached;
-  }
-  const [byDate, categories, apps, samples] = await Promise.all([
-    fetchYearDaily(year),
-    fetchYearCategories(year),
-    fetchYearApps(year),
-    fetchYearSamples(year, onProgress),
-  ]);
+  const settings = useSettingsStore();
+  await settings.ensureLoaded();
+  const range = reportPeriod(year, settings.startOfDay);
+  const cached = !force && getCachedYearReport(year);
+  if (cached && !cached.lite) return cached;
+  const byDate = await fetchYearDaily(range);
+  const { apps, categories, monthlyCategories } = await fetchWindows(range);
+  const samples = await fetchYearSamples(range, onProgress);
 
   // Busiest candidates from the daily totals, then one query for "what".
-  const entries = _.toPairs(byDate).filter(([, sec]) => sec >= 60);
+  const entries = _.toPairs(byDate).filter(([, sec]) => sec > 0);
   const dayTop = entries.length ? _.maxBy(entries, ([, sec]) => sec) : null;
   const byWeek: Record<string, number> = {};
   const byMonth: Record<number, number> = {};
@@ -588,7 +462,7 @@ export async function getYearReport(
   }
   const weekTop = _.maxBy(_.toPairs(byWeek), ([, sec]) => sec);
   const monthTop = _.maxBy(_.toPairs(byMonth), ([, sec]) => sec);
-  const busiest = await fetchBusiestWhat(year, {
+  const busiest = await fetchBusiestWhat(range, {
     day: dayTop ? dayTop[0] : undefined,
     weekStart: weekTop ? weekTop[0] : undefined,
     month: monthTop ? parseInt(monthTop[0], 10) : undefined,
@@ -599,6 +473,10 @@ export async function getYearReport(
 
   const report: YearReport = {
     v: REPORT_VERSION,
+    end: range.end.toISOString(),
+    complete: range.complete,
+    startOfDay: range.startOfDay,
+    monthlyCategories,
     year,
     byDate,
     categories,
@@ -623,16 +501,24 @@ export async function getYearReport(
  *  categories/apps, skipping the expensive monthly hourly batches. Past
  *  years cache permanently, so the comparison loads instantly after the
  *  first visit. */
-export async function getYearReportLite(year: number): Promise<YearReport> {
-  const cached = getCachedYearReport(year);
-  if (cached) return cached;
-  const [byDate, categories, apps] = await Promise.all([
-    fetchYearDaily(year),
-    fetchYearCategories(year),
-    fetchYearApps(year),
-  ]);
+export async function getYearReportLite(
+  year: number,
+  force = false,
+  until = moment()
+): Promise<YearReport> {
+  const settings = useSettingsStore();
+  await settings.ensureLoaded();
+  const range = reportPeriod(year, settings.startOfDay, until);
+  const cached = !force && range.complete && getCachedYearReport(year);
+  if (cached?.complete) return cached;
+  const byDate = await fetchYearDaily(range);
+  const { apps, categories, monthlyCategories } = await fetchWindows(range);
   const report: YearReport = {
     v: REPORT_VERSION,
+    end: range.end.toISOString(),
+    complete: range.complete,
+    startOfDay: range.startOfDay,
+    monthlyCategories,
     lite: true,
     year,
     byDate,
@@ -646,6 +532,9 @@ export async function getYearReportLite(year: number): Promise<YearReport> {
   };
   try {
     const cache = readCache();
+    // A partial prior year is only valid for the matching comparison.
+    if (report.lite && (!range.complete || (cache[String(year)] && !cache[String(year)].lite)))
+      return report;
     cache[String(year)] = report;
     localStorage.setItem(LS_KEY, JSON.stringify(cache));
   } catch {
@@ -655,7 +544,7 @@ export async function getYearReportLite(year: number): Promise<YearReport> {
 }
 
 export function computeStats(report: YearReport): YearReportStats {
-  const entries = _.toPairs(report.byDate).filter(([, sec]) => sec >= 60);
+  const entries = _.toPairs(report.byDate).filter(([, sec]) => sec > 0);
   const totalSec = _.sumBy(entries, ([, sec]) => sec);
   const activeDays = entries.length;
   const busiest = entries.length ? _.maxBy(entries, ([, sec]) => sec) : null;

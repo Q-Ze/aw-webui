@@ -6,6 +6,19 @@ A web-based UI for ActivityWatch, built with Vue.js
 [![Coverage Status](https://codecov.io/gh/ActivityWatch/aw-webui/branch/master/graph/badge.svg)](https://codecov.io/gh/ActivityWatch/aw-webui)
 [![Known Vulnerabilities](https://snyk.io/test/github/ActivityWatch/aw-webui/badge.svg)](https://snyk.io/test/github/ActivityWatch/aw-webui)
 
+## 插画年度报告
+
+在导航菜单打开 **年度报告**（`#/annual-report`），默认回顾上一年。也可以直接访问
+`#/annual-report/2026` 或用年份按钮切换。查询结束后点击 **打开插画年报**。
+
+- 阅读器支持轻触、滑动、方向键、自动播放和配乐。可从目录跳转到任意章节，也能在对应页面查看月历、24 小时分布和常用应用同比。
+- 在目录中下载可离线打开的单文件 HTML，在最后一页生成 PNG 海报。浏览器支持 MediaRecorder 和画布录制时，还能录制配乐短片。录制期间保持页面可见，格式取决于浏览器。
+- 数据来自本机 ActivityWatch 的桌面活动。按设置里的每日开始时间划分日期，多台设备的未离开时段取并集。应用和分类只统计前台窗口与活跃时段的交集。零记录不参与最低值排名。累计活跃时长不能直接代表工时。
+- 本年度截至查询时刻，上年按相同的本地日期和时间截取。任一期缺少整月记录时，不显示百分比变化。活跃日均只计算有记录的日子。历史数据补齐或分类规则更新后，点击 **刷新数据** 重算。
+- 插画报告在浏览器内生成，无需 MCP 或模型密钥。章节按实际记录选择。离线文件包含每日汇总、部分应用和分类名称，分享前请检查。若只想分享概览，可选择最后一页的海报。
+
+阅读器及原创插画、配乐在 `static/annual/`。数据查询和统计在 `src/util/annualReport.ts`、`annualPeriod.ts` 和 `annualStory.ts`。运行 `npm test -- --runInBand --coverage=false annual` 检查这一功能。
+
 ## Getting started
 
 Getting started with setting up the development environment is pretty straightforward:

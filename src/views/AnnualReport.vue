@@ -14,6 +14,7 @@ div.annual-report
     | 首次计算需要逐段扫描全年数据，请稍候{{ loadingText ? '（' + loadingText + '）' : '…' }}
 
   div(v-if="stats")
+    AnnualStory(v-if="stats.activeDays", :key="report.year", :report="report", :previous="prevReport", :waiting="prevLoading", :compare-error="compareError")
     // 开场
     div.report-card.hero
       div.small.text-muted {{ yearNum }}，你在电脑前度过的时光
@@ -28,9 +29,10 @@ div.annual-report
 
     // 跨年对比
     div.report-card(v-if="yearNum > firstKnownYear")
-      div.card-title 📊 跨年对比 · {{ yearNum }} vs {{ yearNum - 1 }}
+      div.card-title 📊 同期对比 · {{ yearNum }} vs {{ yearNum - 1 }}
       div.small.text-muted(v-if="prevLoading") 正在载入 {{ yearNum - 1 }} 年数据…
-      template(v-if="prevStats && prevStats.totalSec > 0")
+      div.small.text-muted(v-if="!prevLoading && report && !report.complete") 截至 {{ Object.keys(report.byDate).sort().slice(-1)[0] }}，上年取相同截止时间。
+      template(v-if="prevStats && prevStats.totalSec > 0 && !compareError")
         div.row.small.text-center
           div.col-4
             div.text-muted 总活跃
@@ -57,18 +59,30 @@ div.annual-report
             span.cmp-cat-name {{ c.name }}
             span(:class="deltaClass(c.deltaHours)") {{ c.deltaHours > 0 ? '▲' : '▼' }} {{ formatSec(Math.abs(c.deltaHours) * 3600).trim() }}
         div.small.text-muted.mt-2 {{ cmp.verdict }}
-      div.small.text-muted(v-else-if="!prevLoading") {{ yearNum - 1 }} 年还没有数据，无从对比。
+        div.small.mt-3(v-if="report.apps.length")
+          div.text-muted.mb-1 常用应用 · 本期及上年同期
+          div.cmp-cat-row(v-for="[name, sec] in report.apps.slice(0,5)", :key="name")
+            span.cmp-cat-name {{ name }}
+            span {{ formatSec(sec) }} · {{ priorApp(name, sec) }}
+      div.small.text-muted(v-else-if="!prevLoading") {{ compareError || '没有可比较的上年记录。' }}
 
     template(v-if="stats.activeDays > 0")
+      div.report-card
+        div.card-title 高峰与低谷
+        div.small.text-muted.mb-2 仅比较有记录的日期、月份和时段。时段按累计活跃时间排序，未结束的月份不参与月度极值。
+        div.d-flex.flex-wrap.justify-content-between.py-1(v-for="row in extremes",:key="row.label")
+          b {{ row.label }}
+          span {{ row.high }}
+          span {{ row.low }}
       // 你的时刻
       div.report-card
-        div.card-title ⭐ 最勤奋的一天
+        div.card-title ⭐ 最活跃的一天
         div.big-line {{ stats.busiestDay.date }}
         div.small.text-muted
           | 当天活跃 <b>{{ formatSec(stats.busiestDay.sec) }}</b>
           | —— 占全年总时长的 {{ busiestShare }}%。
         div.small.mt-2(v-if="report.busiest.day")
-          span.text-muted 当时主要在：
+          span.text-muted 当天的常用分类有
           template(v-for="(c, i) in report.busiest.day.cats")
             span(v-if="i > 0") 、
             b {{ c.name }}
@@ -108,12 +122,12 @@ div.annual-report
         div.small.text-muted.mt-1
           | 全年高峰出现在 <b>{{ String(stats.chronotype.peakHour).padStart(2, '0') }}:00</b> 前后。
         div.small.text-muted.mt-2(v-if="report.boot.firstBoot")
-          | 最早一次开始工作 <b>{{ fmtHM(report.boot.firstBoot) }}</b>（{{ report.boot.firstBoot.date }}）·
-          | 最晚一次收工
+          | 最早活跃 <b>{{ fmtHM(report.boot.firstBoot) }}</b>（{{ report.boot.firstBoot.date }}）·
+          | 最晚活跃
           b {{ report.boot.lastShutdown.pastMidnight ? '次日 ' : '' }}{{ fmtHM(report.boot.lastShutdown) }}
           | （{{ report.boot.lastShutdown.date }}）·
           | <b>{{ report.boot.lateNightPct }}%</b> 的活跃日持续过零点
-          |（一天按 04:00 → 次日 04:00 计；以首次/末次活跃时刻估算，精确到 5 分钟）
+          |（一天按 {{ report.startOfDay }} → 次日 {{ report.startOfDay }} 计；以首次/末次活跃时刻估算，精确到 5 分钟）
 
       // 坚持与节奏
       div.report-card
@@ -124,7 +138,7 @@ div.annual-report
             div.big-line-sm {{ stats.longestStreak.days }} 天
             div.text-muted 起于 {{ stats.longestStreak.start }}
           div.col-6.mb-2
-            div.text-muted 最勤奋的一周
+            div.text-muted 最活跃的一周
             div.big-line-sm {{ formatSec(stats.busiestWeek.sec) }}
             div.text-muted {{ stats.busiestWeek.start.slice(5) }} – {{ stats.busiestWeek.end }}
         div.small.mt-1(v-if="report.busiest.week && report.busiest.week.cats.length")
@@ -137,7 +151,7 @@ div.annual-report
           | 上半场 <b>{{ formatSec(stats.halfYear.first) }}</b> ·
           | 下半场 <b>{{ formatSec(stats.halfYear.second) }}</b>（{{ halfYearVerdict }}）
         div.small.mt-1(v-if="report.busiest.month && report.busiest.month.cats.length")
-          span.text-muted 最勤奋的月份是 <b>{{ report.busiest.month.key }}</b>（{{ formatSec(report.busiest.month.sec) }}），主要在：
+          span.text-muted 累计活跃最多的月份是 <b>{{ report.busiest.month.key }}</b>（{{ formatSec(report.busiest.month.sec) }}），主要在：
           template(v-for="(c, i) in report.busiest.month.cats.slice(0, 2)")
             span(v-if="i > 0") 、
             b {{ c.name }}
@@ -179,7 +193,7 @@ div.annual-report
       // 年度主角
       div.report-card(v-if="report.categories.length")
         div.card-title 🏆 年度主角
-        div.cat-row(v-for="[name, sec] in report.categories", :key="name")
+        div.cat-row(v-for="[name, sec] in report.categories.slice(0,8)", :key="name")
           div.d-flex.justify-content-between.small
             span.cat-name {{ name }}
             span.text-muted {{ formatSec(sec) }} · {{ shareOf(sec) }}%
@@ -189,7 +203,7 @@ div.annual-report
       // 年度应用榜
       div.report-card(v-if="report.apps.length")
         div.card-title 📦 年度应用榜
-        div.cat-row(v-for="[name, sec] in report.apps", :key="name")
+        div.cat-row(v-for="[name, sec] in report.apps.slice(0,5)", :key="name")
           div.d-flex.justify-content-between.small
             span.cat-name {{ name }}
             span.text-muted {{ formatSec(sec) }} · {{ appShareOf(sec) }}%
@@ -231,7 +245,7 @@ div.annual-report
         b-alert.mt-2(v-if="aiError", variant="danger", show) {{ aiError }}
 
       div.report-footer
-        | 数据完全来自你本机的 ActivityWatch，没有上传到任何服务器。
+        | 插画年报在本机生成。只有主动使用 AI 总结时，才会把摘要发送到配置的模型服务。
 </template>
 
 <style scoped lang="scss">
@@ -573,6 +587,8 @@ div.annual-report
 
 <script lang="ts">
 import moment from 'moment';
+import AnnualStory from '~/components/AnnualStory.vue';
+import { comparisonNote, reportExtremes } from '~/util/annualStory';
 import _ from 'lodash';
 
 import {
@@ -582,13 +598,14 @@ import {
   YearReport,
   YearReportStats,
 } from '~/util/annualReport';
-import { seconds_to_duration, shortDuration } from '~/util/time';
+import { shortDuration } from '~/util/time';
 import { loadLLMConfig, callLLM } from '~/util/aiSummary';
 
 const AI_CACHE_PREFIX = 'aw-annual-report-ai-';
 
 export default {
   name: 'AnnualReport',
+  components: { AnnualStory },
   props: {
     year: { type: String, default: '' },
   },
@@ -600,6 +617,8 @@ export default {
       prevReport: null as YearReport | null,
       prevStats: null as YearReportStats | null,
       prevLoading: false,
+      loadId: 0,
+      compareError: '',
       loading: false,
       loadingText: '',
       error: '',
@@ -614,9 +633,12 @@ export default {
     };
   },
   computed: {
+    extremes() {
+      return this.report ? reportExtremes(this.report) : [];
+    },
     yearNum(): number {
       const n = parseInt(this.year, 10);
-      return Number.isFinite(n) && n > 1999 && n < 3000 ? n : moment().year();
+      return Number.isFinite(n) && n > 1999 && n <= this.currentYear ? n : this.currentYear - 1;
     },
     totalHours(): string {
       return this.stats ? (this.stats.totalSec / 3600).toFixed(1) : '0';
@@ -694,8 +716,8 @@ export default {
       }));
 
       // Category shifts over the union of both years' top-5.
-      const curMap: Map<string, number> = new Map(this.report?.categories.slice(0, 5) || []);
-      const prevMap: Map<string, number> = new Map(this.prevReport?.categories.slice(0, 5) || []);
+      const curMap: Map<string, number> = new Map(this.report?.categories || []);
+      const prevMap: Map<string, number> = new Map(this.prevReport?.categories || []);
       const names: string[] = [...new Set([...curMap.keys(), ...prevMap.keys()])];
       const catShifts = names
         .map(name => ({
@@ -818,12 +840,12 @@ export default {
     },
     shareOf(sec: number): string {
       if (!this.report || !this.stats || !this.stats.totalSec) return '0';
-      const topCat = this.report.categories[0]?.[1] || 1;
+      const topCat = this.stats.totalSec || 1;
       return ((sec / topCat) * 100).toFixed(0);
     },
     appShareOf(sec: number): string {
       if (!this.report) return '0';
-      const topApp = this.report.apps[0]?.[1] || 1;
+      const topApp = this.stats.totalSec || 1;
       return ((sec / topApp) * 100).toFixed(0);
     },
     monthBarHeight(sec: number): number {
@@ -859,15 +881,27 @@ export default {
     deltaText(pctDelta: number): string {
       return `${pctDelta >= 0 ? '+' : ''}${pctDelta.toFixed(0)}%`;
     },
-    async loadCompare() {
+    priorApp(name: string, sec: number): string {
+      const prev = this.prevReport?.apps.find(a => a[0] === name)?.[1];
+      return prev
+        ? this.formatSec(prev) + ' (' + this.deltaText(100 * (sec / prev - 1)) + ')'
+        : '上年未见';
+    },
+    async loadCompare(id: number, force: boolean) {
       if (this.yearNum <= this.firstKnownYear) return;
       this.prevLoading = true;
       this.prevReport = null;
       this.prevStats = null;
       try {
-        this.prevReport = await getYearReportLite(this.yearNum - 1);
-        this.prevStats = computeStats(this.prevReport);
+        const cutoff = moment(this.report.end).subtract(1, 'year');
+        const prior = await getYearReportLite(this.yearNum - 1, force, cutoff);
+        if (id !== this.loadId) return;
+        this.prevReport = prior;
+        this.compareError = comparisonNote(this.report, prior);
+        this.prevStats = this.compareError ? null : computeStats(prior);
       } catch (e) {
+        if (id !== this.loadId) return;
+        this.compareError = '上年数据加载失败，刷新可重试。';
         console.warn('annual report compare failed:', e);
       }
       this.prevLoading = false;
@@ -898,15 +932,21 @@ export default {
         const r = this.report;
         const s = this.stats;
         const monthsLine = s.monthly.map(m => `${m.label} ${Math.round(m.sec / 3600)}h`).join(', ');
-        const catLine = r.categories.map(([n, v]) => `${n} ${Math.round(v / 3600)}h`).join(', ');
-        const appLine = r.apps.map(([n, v]) => `${n} ${Math.round(v / 3600)}h`).join(', ');
+        const catLine = r.categories
+          .slice(0, 8)
+          .map(([n, v]) => `${n} ${Math.round(v / 3600)}h`)
+          .join(', ');
+        const appLine = r.apps
+          .slice(0, 5)
+          .map(([n, v]) => `${n} ${Math.round(v / 3600)}h`)
+          .join(', ');
         const busiestDay = r.busiest.day
-          ? `最勤奋一天 ${r.busiest.day.key}（${Math.round(
+          ? `最活跃一天 ${r.busiest.day.key}（${Math.round(
               r.busiest.day.sec / 3600
             )}h，主要：${r.busiest.day.cats.map(c => c.name).join('、')}）`
           : '';
         const busiestMonth = r.busiest.month
-          ? `最勤奋月份 ${r.busiest.month.key}（主要：${r.busiest.month.cats
+          ? `最活跃月份 ${r.busiest.month.key}（主要：${r.busiest.month.cats
               .map(c => c.name)
               .join('、')}）`
           : '';
@@ -963,7 +1003,7 @@ export default {
         ]
           .filter(Boolean)
           .join('\n');
-        const prompt = [
+        const annualPrompt = [
           '你是个人时间报告的年度回顾撰稿人。根据下面的年度统计数据，用中文写一段 150-250 字的年度回顾：',
           '概括这一年的主线（主要投入在什么上）、节奏特征（作息、工作日/周末、上下半年）、一个具体的亮点或转变，结尾一句展望。',
           '如包含与去年的对比数据，请把同比变化自然地融入叙事（如"比去年更投入/某类活动明显减少"），但不要罗列全部百分比。',
@@ -971,7 +1011,7 @@ export default {
           '',
           data,
         ].join('\n');
-        const text = (await callLLM(config, prompt)).trim();
+        const text = (await callLLM(config, annualPrompt)).trim();
         if (!text) throw new Error('LLM 返回为空');
         this.aiText = text;
         this.aiAt = moment().format('MM-DD HH:mm');
@@ -989,6 +1029,13 @@ export default {
       this.aiLoading = false;
     },
     async load(force = false) {
+      const id = ++this.loadId;
+      this.report = null;
+      this.stats = null;
+      this.prevReport = null;
+      this.prevStats = null;
+      this.prevLoading = false;
+      this.compareError = '';
       this.loading = true;
       this.loadingText = '';
       this.error = '';
@@ -997,10 +1044,13 @@ export default {
       this.aiError = '';
       this.aiKey = !!loadLLMConfig().apiKey;
       try {
-        this.report = await getYearReport(this.yearNum, force, (done, total) => {
+        const report = await getYearReport(this.yearNum, force, (done, total) => {
+          if (id !== this.loadId) return;
           this.loadingText = `全年小时数据 ${done}/${total} 段`;
         });
-        this.stats = computeStats(this.report);
+        if (id !== this.loadId) return;
+        this.report = report;
+        this.stats = computeStats(report);
         try {
           const cachedAi = JSON.parse(
             localStorage.getItem(`${AI_CACHE_PREFIX}${this.yearNum}`) || 'null'
@@ -1013,11 +1063,12 @@ export default {
           /* ignore */
         }
       } catch (e) {
+        if (id !== this.loadId) return;
         this.error = (e as Error).message || String(e);
       }
       this.loading = false;
       this.loadingText = '';
-      this.loadCompare();
+      if (this.stats?.activeDays) this.loadCompare(id, force);
     },
   },
 };
