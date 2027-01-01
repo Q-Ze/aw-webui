@@ -62,9 +62,9 @@ test('extremes ignore gaps and incomplete months, comparison suppresses missing 
 });
 test('reader renders a data-driven story and safely escapes names', () => {
   const renderer =
-    fs.readFileSync(path.resolve('static/annual/medals.js'), 'utf8') +
+    fs.readFileSync(path.resolve('static/static/annual/medals.js'), 'utf8') +
     '\n' +
-    fs.readFileSync(path.resolve('static/annual/story.js'), 'utf8');
+    fs.readFileSync(path.resolve('static/static/annual/story.js'), 'utf8');
   const render = vm.runInNewContext(renderer + '; makePages');
   const r = make(2024, [3600, 0, 1800]);
   r.apps = [['<script>alert()</script>', 60]];
@@ -85,7 +85,7 @@ test('each title has a distinct pin, an explanation and a safe locked state', ()
   expect(new Set(awards.map(a => a.id)).size).toBe(32);
   expect(new Set(awards.map(a => a.name)).size).toBe(32);
   const pin = vm.runInNewContext(
-    fs.readFileSync(path.resolve('static/annual/medals.js'), 'utf8') + ';medalArt'
+    fs.readFileSync(path.resolve('static/static/annual/medals.js'), 'utf8') + ';medalArt'
   );
   expect(new Set(awards.map(a => pin(a.id, a.tier))).size).toBe(32);
   expect(awards.every(a => a.condition && a.evidence && a.line)).toBe(true);
@@ -93,7 +93,7 @@ test('each title has a distinct pin, an explanation and a safe locked state', ()
   expect(awards.find(a => a.id === 'cloud').state).toBe('unknown');
   expect(awards.find(a => a.id === 'maker2').state).toBe('earned');
   const select = vm.runInNewContext(
-    fs.readFileSync(path.resolve('static/annual/story.js'), 'utf8') + ';featuredTitle'
+    fs.readFileSync(path.resolve('static/static/annual/story.js'), 'utf8') + ';featuredTitle'
   );
   expect(select({ ...data, preferredAward: 'cloud' }).id).toBe('maker2');
   expect(select({ ...data, preferredAward: 'seed' }).id).toBe('seed');
@@ -156,7 +156,7 @@ test.each(['week', 'month'] as const)(
     const data = storyData(r, prior);
     const render = vm.runInNewContext(
       ['medals', 'story']
-        .map(n => fs.readFileSync(path.resolve('static/annual/' + n + '.js'), 'utf8'))
+        .map(n => fs.readFileSync(path.resolve('static/static/annual/' + n + '.js'), 'utf8'))
         .join('\n') + ';makePages'
     );
     const pages = render(data);

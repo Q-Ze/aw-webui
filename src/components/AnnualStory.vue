@@ -1,5 +1,5 @@
 <template>
-  <div class="story-launcher" style="--story-art: url('annual/porch.svg')">
+  <div class="story-launcher" style="--story-art: url('static/annual/porch.svg')">
     <div>
       <span>{{ rangeLabel }}</span>
       <h2>{{ unit === '月' ? '这个月' : '这' + unit }}，窗边见。</h2>
@@ -15,7 +15,7 @@
         v-if="visible"
         ref="frame"
         title="我的电脑时光"
-        src="annual/player.html"
+        src="static/annual/player.html"
         allow="autoplay"
         @load="send"
       ></iframe>

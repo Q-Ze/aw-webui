@@ -25,7 +25,7 @@ A web-based UI for ActivityWatch, built with Vue.js
 - 本年度截至查询时刻，上年按相同的本地日期和时间截取。任一期缺少整月记录时，不显示百分比变化。活跃日均只计算有记录的日子。历史数据补齐或分类规则更新后，点击 **刷新数据** 重算。
 - 插画报告在浏览器内生成，无需 MCP 或模型密钥。章节按实际记录选择。离线文件包含每日汇总、部分应用和分类名称，分享前请检查。若只想分享概览，可选择最后一页的海报。
 
-阅读器及原创插画、配乐在 `static/annual/`。数据查询和统计在 `src/util/annualReport.ts`、`annualPeriod.ts` 和 `annualStory.ts`。运行 `npm test -- --runInBand --coverage=false annual` 检查这一功能。
+阅读器及原创插画、配乐在 `static/static/annual/`（多一层 static 是因为 aw-server-rust 只对 /、/css、/fonts、/js、/static 等白名单前缀做静态服务，/annual 前缀会 404）。数据查询和统计在 `src/util/annualReport.ts`、`annualPeriod.ts` 和 `annualStory.ts`。运行 `npm test -- --runInBand --coverage=false annual` 检查这一功能。
 
 ## Getting started
 
